@@ -85,13 +85,13 @@ void main() {
 
     test('面占用的缓冲压到亚像素，避免半透明填充在瓦片边界双重混色', () {
       // 半透明填充在相邻瓦片的重叠带里会混两次 alpha（0.28 → 约 0.48），
-      // 边缘现出规则网格。面的 buffer 因此与线分开，默认只留 2 tile units。
+      // 边缘现出规则网格。面的 buffer 因此与线分开，默认只留 4 tile units。
       final index = GeoJsonVtIndex.build([_bigBox()]);
       final tile = index.tile(1, 0, 0)!;
       final points = tile.features.single.geometry.expand((ring) => ring);
       for (final p in points) {
-        expect(p.x, inInclusiveRange(-2.5, 4096 + 2.5));
-        expect(p.y, inInclusiveRange(-2.5, 4096 + 2.5));
+        expect(p.x, inInclusiveRange(-4.5, 4096 + 4.5));
+        expect(p.y, inInclusiveRange(-4.5, 4096 + 4.5));
       }
     });
 

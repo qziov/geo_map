@@ -54,7 +54,7 @@ class GeoJsonVtOptions {
     this.indexMaxZoom = 3,
     this.extent = 4096,
     this.buffer = 64,
-    this.fillBuffer = 2,
+    this.fillBuffer = 4,
     this.tolerance = 3,
     this.maxCachedTiles = 512,
   });
@@ -86,7 +86,7 @@ class GeoJsonVtOptions {
   /// 和 `line-width` 的外扩一刀切断，所以线段几何必须溢出瓦片边界。
   final int buffer;
 
-  /// **面**要素的缓冲区（tile units），默认 2。
+  /// **面**要素的缓冲区（tile units），默认 4。
   ///
   /// 面不能和线共用 [buffer]：填充是半透明叠色，相邻瓦片各自把 buffer 里的
   /// 同一片区域画一遍，重叠带会**混两次 alpha**（0.28 → 约 0.48），在瓦片边界
@@ -94,8 +94,9 @@ class GeoJsonVtOptions {
   /// 没有 stencil，而 `fillBatcher` 把所有瓦片合成一次 `drawVertices`，也不能
   /// 退化成逐瓦片裁剪。
   ///
-  /// 所以把面的 buffer 压到亚像素：2 单位在 4096 的瓦片上是 0.05%（300px 的瓦片
-  /// 约 0.15px），既盖住抗锯齿接缝，又让双重混合带落到看不见的尺度。
+  /// 所以把面的 buffer 压到亚像素：4 单位在 4096 的瓦片上是 0.1%（300px 的瓦片
+  /// 约 0.3px），既盖住抗锯齿接缝，又让双重混合带落到看不见的尺度。取 4 而不是
+  /// 2 是留一倍余量给高倍屏与 overzoom（父瓦片放大绘制时缓冲带同比放大）。
   final int fillBuffer;
 
   /// 输出时的简化容差（tile units）。瓦片在它自己的 zoom 上大约都是 256~512 px，

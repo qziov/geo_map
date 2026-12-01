@@ -13,8 +13,9 @@
   `drawVertices`，按瓦片 `clipRect` 会把批绘制拆散；MapLibre 靠模板缓冲（stencil）
   保证每像素只画一次，Canvas 没有 stencil。
 - 修法（数据层）：新增 `GeoJsonVtOptions.fillBuffer`，**面**只保留亚像素缓冲
-  （默认 2 tile units ≈ 300px 瓦片上的 0.15px），既盖住抗锯齿接缝，又让双重
-  混合带落到看不见的尺度；线仍然用 64，圆头/虚线相位不受影响。
+  （默认 4 tile units ≈ 300px 瓦片上的 0.3px，留一倍余量给高倍屏与 overzoom），
+  既盖住抗锯齿接缝，又让双重混合带落到看不见的尺度；线仍然用 64，圆头/虚线
+  相位不受影响。
 - 回归：新增 2 条断言（面的几何不越出 `±fillBuffer`；线仍溢出到
   `extent + buffer`）。
 
