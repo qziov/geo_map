@@ -19,6 +19,8 @@ export 'src/mvt/mvt_clip.dart';
 export 'src/mvt/mvt_dash.dart';
 export 'src/mvt/mvt_resolution.dart';
 export 'src/mvt/mvt_subdivide.dart';
+export 'src/mvt/mvt_triangulate.dart';
+export 'src/mvt/mvt_simplify.dart';
 export 'src/projection/geo_projector.dart';
 export 'src/projection/horizon_clip.dart';
 export 'src/projection/mercator_projector.dart';

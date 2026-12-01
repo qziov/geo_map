@@ -13,11 +13,18 @@ double rad(double degrees) => degrees * deg2rad;
 double degreesOf(double radians) => radians * rad2deg;
 
 class Vec3 {
-  const Vec3(this.x, this.y, this.z);
+  Vec3(this.x, this.y, this.z);
 
-  final double x;
-  final double y;
-  final double z;
+  double x;
+  double y;
+  double z;
+
+  /// Reuse this instance in hot loops instead of allocating one per vertex.
+  void set(double nx, double ny, double nz) {
+    x = nx;
+    y = ny;
+    z = nz;
+  }
 
   static Vec3 of(LatLng p) {
     final lat = rad(p.latitude);
@@ -41,7 +48,7 @@ class Vec3 {
 
   Vec3 normalized() {
     final l = length;
-    if (l == 0) return const Vec3(0, 0, 1);
+    if (l == 0) return Vec3(0, 0, 1);
     return Vec3(x / l, y / l, z / l);
   }
 

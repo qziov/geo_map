@@ -114,6 +114,15 @@ export 'src/vendor/flutter_map_camera/flutter_map_camera.dart'
 export 'src/widget/geo_map.dart';
 // 实时帧率叠加层（调试 / 性能分析）。
 export 'src/widget/fps_overlay.dart';
+// 性能报表叠加层：FPS + build/raster + MVT 绘制 + 瓦片 fetch/decode。
+export 'src/widget/perf_overlay.dart';
+// 报表数据源（可单独读：PerfMetrics.avgDecodeMs 等）。
+export 'src/diagnostics/perf_metrics.dart';
+export 'src/diagnostics/perf_probe.dart';
+// Native 资源账本：按「资源类型 + 创建点」统计创建/释放，定位内存泄漏。
+export 'src/diagnostics/resource_ledger.dart';
+// 进程内存分解（匿名页 / 文件页 / 共享页）：区分「真占用」与「mmap 文件页」。
+export 'src/diagnostics/memory_probe.dart';
 // Unified MapLibre-shaped handle: camera + style + query + popups in one object.
 export 'src/widget/map_handle.dart';
 // Anchor-following popup: re-projects a LatLng on every camera change so a

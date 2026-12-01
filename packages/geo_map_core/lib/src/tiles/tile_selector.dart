@@ -137,7 +137,11 @@ class TileSelector {
   /// point can be far outside the tile's centre.
   static double adaptiveMargin(CameraState camera, TileGrid grid) {
     final px = tileScreenPx(camera, grid);
-    return math.max(GeoEngineTuning.selectMargin, px / 2);
+    // 视口外**半张瓦片**（256px 瓦片 → 128px）曾经是这里的取值，等于多取约 25%
+    // 的瓦片——高缩放时一屏 70 多块，这 25% 直接进了绘制。设备实测 `paint`
+    // 与瓦片数近似线性，所以收到 1/4 张（64px）：边缘仍有一圈余量，但少画
+    // 一大截。快速甩动时边角会略早露白，属于可接受的取舍。
+    return math.max(GeoEngineTuning.selectMargin, px / 4);
   }
 
   /// Tiles covering the viewport.
@@ -184,22 +188,26 @@ class TileSelector {
     }
     // Request from the screen centre outward (MapLibre sorts by `distanceSq`),
     // so the view fills in the middle first instead of marching north→south.
+    //
+    // Decorate-sort-undecorate: project each centre exactly once. The previous
+    // comparator projected *both* candidates on every comparison, i.e.
+    // O(N·log N) spherical projections per frame for what is really O(N) data.
+    // Both callers run this inside the frame budget (raster `paint()`, MVT
+    // `build()`), so the redundant trig was paid twice per frame.
     final cx = camera.size.width / 2;
     final cy = camera.size.height / 2;
-    out.sort((a, b) {
-      final ca = grid.tileCenter(a.x, a.y);
-      final cb = grid.tileCenter(b.x, b.y);
-      final pa = projector.project(ca, camera);
-      final pb = projector.project(cb, camera);
-      final da = pa == null
+    final ranked = <(TileKey, double)>[];
+    for (final key in out) {
+      final p = projector.project(grid.tileCenter(key.x, key.y), camera);
+      final d = p == null
           ? double.infinity
-          : (pa.x - cx) * (pa.x - cx) + (pa.y - cy) * (pa.y - cy);
-      final db = pb == null
-          ? double.infinity
-          : (pb.x - cx) * (pb.x - cx) + (pb.y - cy) * (pb.y - cy);
-      return da.compareTo(db);
-    });
-    return out;
+          : (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy);
+      ranked.add((key, d));
+    }
+    // Same comparator as before (ties still compare equal); only the number of
+    // projections changes, not the ordering.
+    ranked.sort((a, b) => a.$2.compareTo(b.$2));
+    return [for (final entry in ranked) entry.$1];
   }
 
   /// Walk every tile in the grid (reference implementation for differential tests).
@@ -223,6 +231,56 @@ class TileSelector {
     }
     return out;
   }
+
+  /// 计算一次、跨帧复用。
+  ///
+  /// `MvtVectorLayer` 每来一块瓦片就 `setState(_revision++)`，-build 会重跑
+  /// 完整的选片（设备实测 8.2 ms），而相机值和数据源范围其实没变。相机一变
+  /// （拖动/缩放）key 立刻跟着变，所以命中只发生在「同一视角、瓦片陆续到达」
+  /// 这种纯重复的场景——正是首屏加载最密集的时候。
+  ///
+  /// key 覆盖 [TileSelector.select] 的**全部**输入；调用方不应修改返回的
+  /// `tiles` 列表（当前所有调用点都只读）。
+  static ({
+    String projector,
+    double latitude,
+    double longitude,
+    double zoom,
+    double width,
+    double height,
+    int desiredZ,
+    int sourceMinZoom,
+    int sourceMaxZoom,
+    TileSchemeKind scheme,
+    int? renderZoom,
+    double? margin,
+    bool verify,
+  }) cacheKey({
+    required GeoProjector projector,
+    required CameraState camera,
+    required int desiredZ,
+    required int sourceMinZoom,
+    required int sourceMaxZoom,
+    TileSchemeKind scheme = TileSchemeKind.webMercator,
+    int? renderZoom,
+    double? margin,
+    bool verify = true,
+  }) =>
+      (
+        projector: projector.kind,
+        latitude: camera.center.latitude,
+        longitude: camera.center.longitude,
+        zoom: camera.zoom,
+        width: camera.size.width,
+        height: camera.size.height,
+        desiredZ: desiredZ,
+        sourceMinZoom: sourceMinZoom,
+        sourceMaxZoom: sourceMaxZoom,
+        scheme: scheme,
+        renderZoom: renderZoom,
+        margin: margin,
+        verify: verify,
+      );
 
   static bool _intersectsViewport(
     TileKey key,
@@ -269,5 +327,82 @@ class TileSelector {
     if (minX > camera.size.width + margin) return false;
     if (minY > camera.size.height + margin) return false;
     return true;
+  }
+}
+
+/// 单条目的选片结果缓存。实例局部使用，不做全局共享。
+class TileSelectionCache {
+  TileSelectionCache();
+
+  TileSelection? _value;
+
+  ({String projector,
+    double latitude,
+    double longitude,
+    double zoom,
+    double width,
+    double height,
+    int desiredZ,
+    int sourceMinZoom,
+    int sourceMaxZoom,
+    TileSchemeKind scheme,
+    int? renderZoom,
+    double? margin,
+    bool verify})? _key;
+
+  /// 命中次数（诊断用；`0` 说明视角一直在动，缓存没起作用）。
+  int hits = 0;
+
+  /// 未命中次数。
+  int misses = 0;
+
+  TileSelection select({
+    required GeoProjector projector,
+    required CameraState camera,
+    required int desiredZ,
+    required int sourceMinZoom,
+    required int sourceMaxZoom,
+    TileSchemeKind scheme = TileSchemeKind.webMercator,
+    int? renderZoom,
+    double? margin,
+    bool verify = true,
+  }) {
+    final key = TileSelector.cacheKey(
+      projector: projector,
+      camera: camera,
+      desiredZ: desiredZ,
+      sourceMinZoom: sourceMinZoom,
+      sourceMaxZoom: sourceMaxZoom,
+      scheme: scheme,
+      renderZoom: renderZoom,
+      margin: margin,
+      verify: verify,
+    );
+    final cached = _value;
+    if (cached != null && _key == key) {
+      hits++;
+      return cached;
+    }
+    misses++;
+    final result = TileSelector.select(
+      projector: projector,
+      camera: camera,
+      desiredZ: desiredZ,
+      sourceMinZoom: sourceMinZoom,
+      sourceMaxZoom: sourceMaxZoom,
+      scheme: scheme,
+      renderZoom: renderZoom,
+      margin: margin,
+      verify: verify,
+    );
+    _key = key;
+    _value = result;
+    return result;
+  }
+
+  /// 显式失效（数据源/样式契约变化时用）。
+  void clear() {
+    _key = null;
+    _value = null;
   }
 }

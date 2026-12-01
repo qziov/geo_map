@@ -6,6 +6,7 @@ import 'package:geo_map_core/geo_map_core.dart';
 import '../vendor/flutter_map_camera/flutter_map_camera.dart';
 import 'package:latlong2/latlong.dart';
 import '../camera/projection_mode.dart' show isFlatProjection;
+import '../diagnostics/resource_ledger.dart';
 
 /// A polyline on the sphere, drawn in screen space.
 class GlobePolyline {
@@ -221,6 +222,8 @@ class _VectorPainter extends CustomPainter {
 
     canvas.save();
     if (!flat) {
+      // `ui.Path` 没有 dispose()：native 内存只能等 GC finalizer。
+      ResourceLedger.created(ResourceKind.path, 'globe.clipCircle');
       canvas.clipPath(
         ui.Path()..addOval(Rect.fromCircle(center: center, radius: radius)),
       );
@@ -244,6 +247,16 @@ class _VectorPainter extends CustomPainter {
         final strokePath = ui.Path()
           ..addPolygon(pts, true)
           ..close();
+        ResourceLedger.created(
+          ResourceKind.path,
+          'globe.polygon.fill',
+          fillPath,
+        );
+        ResourceLedger.created(
+          ResourceKind.path,
+          'globe.polygon.stroke',
+          strokePath,
+        );
         canvas.drawPath(
           fillPath,
           Paint()
@@ -371,6 +384,7 @@ class _VectorPainter extends CustomPainter {
         ..color = line.color.withValues(alpha: line.color.a * opacity);
 
       final path = ui.Path();
+      ResourceLedger.created(ResourceKind.path, 'globe.polyline', path);
       var started = false;
 
       final raw = [
@@ -521,10 +535,19 @@ class _VectorPainter extends CustomPainter {
     // `_eps` band was the source of the horizon flicker).
     if (view.every((v) => v.$3 > 0)) {
       final ring = [for (final v in view) toScreen(v)];
-      return (
-        ui.Path()..addPolygon(ring, true),
-        ui.Path()..addPolygon(ring, true),
+      final fill = ui.Path()..addPolygon(ring, true);
+      final stroke = ui.Path()..addPolygon(ring, true);
+      ResourceLedger.created(
+        ResourceKind.path,
+        'globe.polygonPaths.fill',
+        fill,
       );
+      ResourceLedger.created(
+        ResourceKind.path,
+        'globe.polygonPaths.stroke',
+        stroke,
+      );
+      return (fill, stroke);
     }
 
     // z = 0 crossing between two view points, projected onto the limb.
@@ -611,6 +634,8 @@ class _VectorPainter extends CustomPainter {
 
     final fillPath = ui.Path();
     final strokePath = ui.Path();
+    ResourceLedger.created(ResourceKind.path, 'globe.dashed.fill', fillPath);
+    ResourceLedger.created(ResourceKind.path, 'globe.dashed.stroke', strokePath);
 
     for (var r = 0; r < runs.length; r++) {
       final run = runs[r];
@@ -754,13 +779,24 @@ TextPainter _labelPainter(String text, TextStyle style) {
   final key =
       '$text|${style.fontSize}|${style.fontWeight}|'
       '${style.color?.toARGB32()}';
-  if (_textCache.length > 256) _textCache.clear();
+  if (_textCache.length > 256) {
+    // TextPainter 持有 native 的 Paragraph：直接 clear() 只是丢引用，
+    // 原生内存要等 finalizer，长时间跑会一路涨。逐个 dispose。
+    for (final painter in _textCache.values) {
+      painter.dispose();
+      ResourceLedger.released(ResourceKind.textPainter, 'globe.label');
+    }
+    _textCache.clear();
+  }
   return _textCache.putIfAbsent(
     key,
-    () => TextPainter(
-      text: TextSpan(text: text, style: style),
-      textDirection: TextDirection.ltr,
-    )..layout(),
+    () {
+      ResourceLedger.created(ResourceKind.textPainter, 'globe.label');
+      return TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: TextDirection.ltr,
+      )..layout();
+    },
   );
 }
 

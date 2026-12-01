@@ -10,6 +10,7 @@ import 'dart:math' as math;
 import 'dart:ui' show Offset, Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:geo_map_core/geo_map_core.dart' show wrapLongitude;
 import 'package:latlong2/latlong.dart';
 
 import '../globe/globe_projection.dart';
@@ -108,6 +109,77 @@ class GeoMapController extends ChangeNotifier {
   /// Content follows the finger: delegate handles the 1/cos(lat) compensation.
   void panBy(Offset pixelDelta) =>
       move(delegate.panBy(pixelDelta), _zoom);
+
+  // --- 自动旋转（仅球体模式） ----------------------------------------------
+  //
+  // 球面绕地轴转 = 中心经度平移，所以不需要额外的旋转状态：改经度即可。
+  // 平面模式没有"绕轴旋转"这回事（那会变成 bearing 旋转，本投影不支持），
+  // 所以 `startAutoRotate` 在平面下是 **no-op**。
+
+  /// 自动旋转速度上限（度/秒）。120 ≈ 3 秒一圈，再快就只是闪屏了。
+  static const double maxAutoRotateSpeed = 120;
+
+  bool _autoRotate = false;
+  double _autoRotateSpeed = 6;
+
+  /// 用户交互后暂停多久自动恢复。拖动时不该跟手指抢。
+  Duration autoRotateResumeDelay = const Duration(milliseconds: 1200);
+  DateTime _autoRotatePausedUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+  bool get isAutoRotating => _autoRotate;
+  double get autoRotateSpeed => _autoRotateSpeed;
+
+  /// 开启自动旋转（可顺带改速度）。平面模式下无效。
+  void startAutoRotate({double? speed}) {
+    if (!isGlobe) return;
+    if (speed != null) {
+      // 负值 = 反向旋转，别用 abs() 抹掉方向。
+      _autoRotateSpeed = speed.clamp(-maxAutoRotateSpeed, maxAutoRotateSpeed);
+    }
+    if (_autoRotate) {
+      notifyListeners();
+      return;
+    }
+    _autoRotate = true;
+    _autoRotatePausedUntil = DateTime.fromMillisecondsSinceEpoch(0);
+    notifyListeners(); // 让 GeoMap 那边把 Ticker 启动起来
+  }
+
+  void stopAutoRotate() {
+    if (!_autoRotate) return;
+    _autoRotate = false;
+    notifyListeners();
+  }
+
+  /// 调速（度/秒，负值反向）。0 等于停住但仍是"开启"状态。
+  void setAutoRotateSpeed(double degreesPerSecond) {
+    final v = degreesPerSecond.clamp(-maxAutoRotateSpeed, maxAutoRotateSpeed);
+    if (v == _autoRotateSpeed) return;
+    _autoRotateSpeed = v;
+    notifyListeners();
+  }
+
+  /// 手势层在用户按下/缩放时调用：暂停一会再自动恢复。
+  void noteUserInteraction() {
+    if (!_autoRotate) return;
+    _autoRotatePausedUntil = DateTime.now().add(autoRotateResumeDelay);
+  }
+
+  /// 推进 [dtSeconds] 的旋转，返回是否真的转了（由 `GeoMap` 的 Ticker 驱动）。
+  bool advanceAutoRotate(double dtSeconds) {
+    if (!_autoRotate || !isGlobe || dtSeconds <= 0) return false;
+    if (DateTime.now().isBefore(_autoRotatePausedUntil)) return false;
+    // 掉帧保护：一次卡顿（比如切前后台、GC）之后不要一次跳很远。
+    // 超过 250ms 的 dt 按 250ms 算——宁可"慢一拍"，也不要"闪一下"。
+    final dt = dtSeconds > 0.25 ? 0.25 : dtSeconds;
+    final delta = _autoRotateSpeed * dt;
+    if (delta == 0) return false;
+    move(
+      LatLng(_center.latitude, wrapLongitude(_center.longitude + delta)),
+      _zoom,
+    );
+    return true;
+  }
 
   /// Pinch: multiply zoom by [factor], keeping [anchor] (screen px) fixed.
   void zoomBy(double factor, Offset anchor) {

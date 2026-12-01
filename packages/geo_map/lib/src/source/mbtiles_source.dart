@@ -30,6 +30,7 @@ import 'package:geo_map_core/geo_map_core.dart'
         TileSchemeKind;
 
 import '../globe/tile_source.dart' show GlobeRasterSource, TileFetchResult;
+import '../diagnostics/perf_metrics.dart' show PerfMetrics;
 import 'mbtiles_store.dart';
 
 class MbtilesTileSource implements GlobeRasterSource {
@@ -102,16 +103,25 @@ class MbtilesTileSource implements GlobeRasterSource {
     final wireRow = TileGrid.of(TileSchemeKind.webMercator, z,
             order: TileRowOrder.tmsBottomUp)
         .rowForFetch(y);
+    // 这一段是**同步**跑在主 isolate 上的：sqlite 读 + gzip 解压。外层的
+    // `recordFetch` 量到的是 await 往返（含事件循环排队），主线程越忙它越大，
+    // 不能拿来判断 CPU 成本——所以这里单独记一份 `sqlite`。
+    final sw = PerfMetrics.start();
     try {
       final bytes = _store.tile(z, x, wireRow);
       if (bytes == null) {
+        PerfMetrics.recordSqlite(sw);
         return const TileFetchResult.failed(TileFailureKind.notFound);
       }
       if (bytes.isEmpty) {
+        PerfMetrics.recordSqlite(sw);
         return const TileFetchResult.failed(TileFailureKind.empty);
       }
-      return TileFetchResult.ok(_maybeGunzip(bytes));
+      final data = _maybeGunzip(bytes);
+      PerfMetrics.recordSqlite(sw, bytes: data.length);
+      return TileFetchResult.ok(data);
     } catch (e) {
+      PerfMetrics.recordSqlite(sw);
       // A real db error must use the short `network` TTL, not `notFound`
       // (30s), otherwise a transient failure blanks the basemap for a minute.
       debugPrint('[geo_map:mbtiles] fetch error $z/$x/$y: $e');

@@ -8,13 +8,27 @@
 /// 为 true 时被挂载**，关闭时零开销、不触发任何帧。
 ///
 /// 用 [IgnorePointer] 包裹：纯展示，不拦截地图手势。
+///
+/// 位置默认在左下角并左移 110（给 app 的缩放条/归属条留位）；调用方可经
+/// [alignment] / [padding] 改到别的角落——示例里底部被配置面板占满时，
+/// 必须挪到右上角，否则会被完全遮挡。
 library;
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 class FpsOverlay extends StatefulWidget {
-  const FpsOverlay({super.key});
+  const FpsOverlay({
+    this.alignment = Alignment.bottomLeft,
+    this.padding = const EdgeInsets.only(left: 110, bottom: 16),
+    super.key,
+  });
+
+  /// 叠加层在地图内的对齐位置。
+  final AlignmentGeometry alignment;
+
+  /// 距离对齐边的内边距（要预留足够空间避开其它悬浮 UI）。
+  final EdgeInsetsGeometry padding;
 
   @override
   State<FpsOverlay> createState() => _FpsOverlayState();
@@ -63,9 +77,9 @@ class _FpsOverlayState extends State<FpsOverlay>
     };
     return IgnorePointer(
       child: Align(
-        alignment: Alignment.bottomLeft,
+        alignment: widget.alignment,
         child: Padding(
-          padding: const EdgeInsets.only(left: 110, bottom: 16),
+          padding: widget.padding,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(

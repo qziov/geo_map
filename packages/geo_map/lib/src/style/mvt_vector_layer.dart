@@ -30,6 +30,8 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -37,6 +39,11 @@ import 'package:geo_map_core/geo_map_core.dart';
 import 'package:latlong2/latlong.dart' show LatLng;
 
 import '../camera/projection_mode.dart' show isFlatProjection;
+import '../diagnostics/perf_metrics.dart' show PerfMetrics;
+import '../diagnostics/perf_probe.dart' show PerfProbe;
+import '../diagnostics/resource_ledger.dart';
+import 'mvt_decode_pool.dart';
+import 'mvt_tile_store.dart';
 import '../globe/tile_source.dart' show HttpTileSource;
 import '../vendor/flutter_map_camera/flutter_map_camera.dart';
 import '../globe/image_overlay.dart' show ImageSource, paintImageOverlay;
@@ -103,7 +110,7 @@ class MvtVectorLayer extends StatefulWidget {
     this.style,
     this.controller,
     this.opacity = 1.0,
-    this.maxCachedTiles = 160,
+    this.maxCachedTiles = 256,
     this.renderWorldCopies = true,
     this.sprite,
     this.imageSources,
@@ -120,6 +127,13 @@ class MvtVectorLayer extends StatefulWidget {
   final GeoStyleController? controller;
 
   final double opacity;
+
+  /// 解码缓存上限。
+  ///
+  /// 高缩放一屏就有 60~90 块，加上平移历史，160 太小——设备实测恒满
+  /// （`cache 160/160`）且累计淘汰 818 次，其中 20 次淘汰的是**仍在屏幕上**的
+  /// 瓦片，导致反复重取 + 重解（`decode ×1138`）。每块解码后约 30~60KB，
+  /// 256 大约是 12MB，手机上可接受。
   final int maxCachedTiles;
 
   /// Draw the world once per visible copy when panning past ±180°.
@@ -147,57 +161,167 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
   /// bursts, so the edge tiles used to fail and never come back.
   static const int _maxConcurrent = 6;
 
-  final Map<TileKey, _DecodedTile> _decoded = {};
-  final Set<TileKey> _pending = {};
+  /// 解码缓存是**按 source 共享**的（见 [MvtTileStore]）。
+  ///
+  /// 同一份 MBTiles 上叠两个 `MvtVectorLayer`（国界模式下 underlay + 交互层）
+  /// 时，两个图层共用同一份 `decoded` / `pending` / `retryAfter`：解码一次、
+  /// 各自按自己的样式画。下面的 getter 只是给它起短名字，调用点不用改。
+  late MvtTileStore<_DecodedTile> _store;
 
-  /// When a tile may be retried; failures are no longer permanent.
-  final Map<TileKey, DateTime> _retryAfter = {};
+  Map<TileKey, _DecodedTile> get _decoded => _store.decoded;
+  Set<TileKey> get _pending => _store.pending;
+  Map<TileKey, DateTime> get _retryAfter => _store.retryAfter;
+  Map<TileKey, int> get _failures => _store.failures;
+  Map<TileKey, int?> get _failureStatus => _store.failureStatus;
+  Set<TileKey> get _fallback => _store.fallback;
+  Set<TileKey> get _knownEmpty => _store.knownEmpty;
+  Set<TileKey> get _everDecoded => _store.everDecoded;
+  int get _inFlight => _store.inFlight;
+  set _inFlight(int value) => _store.inFlight = value;
 
-  /// How many times a key has failed, for the backoff curve.
-  final Map<TileKey, int> _failures = {};
+  /// 填充网格的顶点缓冲池：painter 每帧新建，缓冲必须活在这里才能跨帧复用。
+  final _FillMeshBatcher _fillBatcher = _FillMeshBatcher();
 
-  /// Transport status of the last failure, for the HUD.
-  final Map<TileKey, int?> _failureStatus = {};
+  /// 线的顶点批次（与填充分开：线的 AA 设置不同，不能混进同一个 drawVertices）。
+  final _FillMeshBatcher _lineBatcher = _FillMeshBatcher();
 
-  /// Ancestors fetched *as a fallback* for a hole. When one of these fails too,
-  /// the next pass climbs another level — that is how the ascent reaches a zoom
-  /// level that actually has data.
-  final Set<TileKey> _fallback = {};
+  /// 选片结果跨帧复用：瓦片到达只 bump `_revision`，相机和源范围都没变时
+  /// 没必要重跑整轮 `TileSelector.select`（设备实测 sel 8.2 ms/次）。
+  final TileSelectionCache _selectionCache = TileSelectionCache();
 
-  /// Tiles the source definitively answered do not exist (404 / missing
-  /// MBTiles row — e.g. tippecanoe skips ocean tiles). Resolution treats these
-  /// as "resolved, draw nothing" instead of stretching an ancestor placeholder
-  /// over them; see [planTileResolution].
-  final Set<TileKey> _knownEmpty = {};
-
-  int _inFlight = 0;
   int _revision = 0;
   Timer? _retryTimer;
   MvtDiagnostics? _lastDiag;
+
+  /// 本帧的可见瓦片集合（`selection.tiles` 的镜像）。
+  ///
+  /// 只用于**诊断**：淘汰缓存时判断"这块瓦片是不是还在屏幕上"，从而区分
+  /// "正常淘汰历史"与"踢掉正在用的瓦片"（后者会导致反复重取重解）。
+  final Set<TileKey> _visibleNow = <TileKey>{};
+
+  /// 样式里是否还有 symbol 层（决定解码后要不要保留原始要素）。
+  bool _needsSymbolTiles = true;
+
+  /// 重新判断"要不要保留原始要素"；由不需要变成需要时，已解码的瓦片里没有
+  /// 原始要素了，只能清缓存重解（一次性成本，换来平时的内存减半）。
+  void _syncTileRetention(StyleSpec spec) {
+    final needs = spec.layers.any((layer) => layer.type == 'symbol');
+    if (needs == _needsSymbolTiles) return;
+    _needsSymbolTiles = needs;
+    if (needs) {
+      // 旧瓦片没有 tile，符号永远建不出来 → 清掉重解。
+      _decoded.clear();
+      _revision++;
+    }
+  }
+
+  /// LOD 参数（tile 空间），编译期算一次，后续每次解码复用。
+  ///
+  /// 瓦片按定义始终 256px 宽（球面 `radius = 256·2^z / 2π`），所以"亚像素"
+  /// 换算到 tile 空间是**与 z 无关的常数**。overzoom 会把误差按 `2^k` 放大，
+  /// 这里按 1× 取值。
+  static const double _tilePx = 256.0;
+  static final double _minFeature = _kLodMinFeaturePx / _tilePx;
+  static final double _minArea = _minFeature * _minFeature;
+
+  /// 抽稀容差（屏幕像素）。**按 z 分档**：z >= 6 放宽到 0.75px。
+  ///
+  /// 容差换算到 tile 空间是常数（瓦片恒 256px），但"同样的 0.75px"在高 z 下抹掉的
+  /// 是更细碎的拐点，观感损失小；低 z 的海岸线本来就被放大展示，0.5px 更稳。
+  static double _lodSimplifyPx(int z) => z >= 6 ? 0.75 : _kLodSimplifyPx;
+
+  @override
+  void initState() {
+    super.initState();
+    _attachStore();
+    MvtDecodePool.instance.acquire();
+  }
+
+  /// 取用（或新建）该 source 的共享缓存，并把本图层的可见集合注册进去。
+  void _attachStore() {
+    _store = MvtTileStore.acquire<_DecodedTile>(
+      widget.source,
+      cap: widget.maxCachedTiles,
+    );
+    _store.visibleSets.add(_visibleNow);
+    _store.addListener(_onStoreChanged);
+  }
+
+  void _detachStore() {
+    _store.removeListener(_onStoreChanged);
+    _store.visibleSets.remove(_visibleNow);
+    MvtTileStore.release(_store);
+  }
+
+  /// 共享缓存有变（任一图层解码完成 / 失败）→ 两个图层都要重建。
+  void _onStoreChanged() {
+    if (mounted) setState(() => _revision++);
+  }
 
   @override
   void didUpdateWidget(covariant MvtVectorLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.source != widget.source) {
-      _decoded.clear();
-      _pending.clear();
-      _retryAfter.clear();
-      _failures.clear();
-      _failureStatus.clear();
-      _fallback.clear();
+      // 只换 store，**不能** clear：那是另一个图层正在用的共享缓存。
+      _detachStore();
+      _attachStore();
+      // 新源的 zoom 范围/方案可能不同，旧选片不能复用。
+      _selectionCache.clear();
       _retryTimer?.cancel();
       _retryTimer = null;
       _revision++;
+    } else if (oldWidget.maxCachedTiles != widget.maxCachedTiles &&
+        widget.maxCachedTiles > _store.cap) {
+      _store.cap = widget.maxCachedTiles;
     }
   }
 
   @override
   void dispose() {
     _retryTimer?.cancel();
+    _detachStore();
+    _selectionCache.clear();
+    MvtDecodePool.instance.release();
     super.dispose();
   }
 
-  Future<void> _ensureTile(TileKey key) async {
+  /// 祖先/回退瓦片的优先级：比任何真实瓦片都大（越小越急）。
+  static const double _kLowPriority = 1e9;
+
+  /// 按「离屏心距离」发请求。
+  ///
+  /// 解码 worker 是串行的，**谁先进队列谁先画出来**。一次涌入几十块瓦片时若按
+  /// `selection.tiles` 的原始顺序发，屏幕正中那块可能排在最后，观感就是"中间的
+  /// 洞最后才补上"。
+  ///
+  /// 距离用**瓦片坐标**算（`(x+0.5, y+0.5)` 与相机瓦片坐标的平方距离），不投影：
+  /// 同层瓦片在平面/球面上都与屏幕距离单调相关，而投影每条边要算 4 个顶点。
+  void _requestTiles(List<TileKey> tiles, MapCamera camera, int dataZoom) {
+    if (tiles.isEmpty) return;
+    if (tiles.length == 1) {
+      _ensureTile(tiles.first);
+      return;
+    }
+    final n = (1 << dataZoom).toDouble();
+    final camX = (camera.center.longitude + 180) / 360 * n;
+    final camY = mercatorTAt(camera.center.latitude) * n;
+    final prioritized = <(TileKey, double)>[
+      for (final key in tiles) (key, _centerDistanceSq(key, camX, camY)),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    for (final (key, priority) in prioritized) {
+      // Fire-and-forget; guards prevent duplicate requests and setState happens
+      // when bytes arrive, not during build.
+      _ensureTile(key, priority: priority);
+    }
+  }
+
+  static double _centerDistanceSq(TileKey key, double camX, double camY) {
+    final dx = key.x + 0.5 - camX;
+    final dy = key.y + 0.5 - camY;
+    return dx * dx + dy * dy;
+  }
+
+  Future<void> _ensureTile(TileKey key, {double priority = 0}) async {
     if (_decoded.containsKey(key) || _pending.contains(key)) return;
 
     final now = DateTime.now();
@@ -211,22 +335,65 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
     _pending.add(key);
     _inFlight++;
     try {
+      // fetch 与 decode 分开计时：fetch 是**往返延迟**（含事件循环排队），
+      // decode 在 worker isolate 上。真正的 CPU 成本（sqlite 读 + gzip）由
+      // `MbtilesTileSource.fetch` 内部单独记 `sqlite`——三者口径不同，
+      // 混成一个数就看不出该优化哪边。
+      final fetchSw = PerfMetrics.start();
       final result = await widget.source.fetch(key.z, key.x, key.y);
+      PerfMetrics.recordFetch(fetchSw);
       if (!mounted) return;
       final bytes = result.bytes;
       if (result.isOk && bytes != null) {
-        // Parse off the UI isolate: a z0 world tile is ~34k vertices.
-        final tile = await decodeMvtTileAsync(bytes);
+        // 解码 + bucket + 抽稀 + 三角化 一起交给常驻 worker：主 isolate 不再
+        // 参与几何构建，瓦片成批到达时也不会连着卡几十毫秒（原来每块瓦片
+        // 还要单独 spawn 一个 isolate）。
+        final decodeSw = PerfMetrics.start();
+        final payload = await MvtDecodePool.instance.decode(
+          bytes: bytes,
+          z: key.z,
+          x: key.x,
+          y: key.y,
+          simplifyTolerance: _lodSimplifyPx(key.z) / _tilePx,
+          minArea: _minArea,
+          minLength: _minFeature,
+          priority: priority,
+        );
+        PerfMetrics.recordDecode(decodeSw);
         if (!mounted) return;
-        _decoded[key] = _DecodedTile(tile, z: key.z, x: key.x, y: key.y);
+        // null = 请求在排队时被取消（视野已经转过去了），直接放弃这块。
+        if (payload == null) return;
+        _decoded[key] = _DecodedTile.fromPayload(
+          payload,
+          keepTile: _needsSymbolTiles,
+        );
+        if (!_everDecoded.add(key)) PerfMetrics.recordDecodeRepeat();
         _failures.remove(key);
         _failureStatus.remove(key);
         _fallback.remove(key);
         _knownEmpty.remove(key);
-        while (_decoded.length > widget.maxCachedTiles) {
-          _decoded.remove(_decoded.keys.first);
+        while (_decoded.length > _store.cap) {
+          // 淘汰优先踢**当前不可见**的瓦片（按插入顺序里最早的那个）。
+          //
+          // 原先是纯 FIFO：设备实测累计淘汰 818 次，其中 20 次踢的是仍在屏幕上
+          // 的瓦片 → 下一帧又发现"没加载" → 重新 fetch + decode，形成循环
+          // （`decode ×1138` 而视野里只有 82 块）。这里只改"选谁"，不改容量语义。
+          TileKey? victim;
+          for (final key in _decoded.keys) {
+            // 注意是**跨图层**判可见：另一个图层还看着的瓦片同样不能踢。
+            if (!_store.isVisibleAnywhere(key)) {
+              victim = key;
+              break;
+            }
+          }
+          // 全都可见（视野比容量还大）：退让，仍踢最早的那块。
+          victim ??= _decoded.keys.first;
+          _decoded.remove(victim);
+          PerfMetrics.recordCacheEviction(
+            stillVisible: _store.isVisibleAnywhere(victim),
+          );
         }
-        setState(() => _revision++);
+        _store.notifyTileChanged();
       } else {
         _recordFailure(key, notFound: result.isNotFound);
       }
@@ -263,7 +430,7 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
     _retryAfter[key] = DateTime.now().add(delay);
     _ensureRetryTimer();
     // Kick the next queued tile now instead of waiting for the retry tick.
-    if (mounted) setState(() => _revision++);
+    if (mounted) _store.notifyTileChanged();
   }
 
   /// `z/x/y · 429 · attempt 3` for the HUD.
@@ -289,6 +456,20 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
         _retryTimer = null;
         return;
       }
+      // 只在**确有瓦片到期**时才触发重绘。
+      //
+      // 旧实现每秒无条件 `setState(() => _revision++)`：只要还有失败瓦片在退避
+      // （`knownEmpty` 的 TTL 是 30s，甚至永久），画面静止时也会每秒全量重绘一次。
+      // 设备实测每次 129ms、静置 FPS 从 60 掉到 37——纯粹是定时器在自我折腾。
+      final now = DateTime.now();
+      var due = false;
+      for (final until in _retryAfter.values) {
+        if (!until.isAfter(now)) {
+          due = true;
+          break;
+        }
+      }
+      if (!due) return;
       setState(() => _revision++);
     });
   }
@@ -301,17 +482,28 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
 
     final controller = widget.controller;
     if (controller == null) {
-      return _layerWith(camera, widget.style!);
+      return _timedLayerWith(camera, widget.style!);
     }
     return AnimatedBuilder(
       animation: controller,
       // Revision-cached spec: unchanged style keeps its identity, so
       // `_MvtPainter.shouldRepaint` does not repaint on every rebuild.
-      builder: (_, __) => _layerWith(camera, controller.spec),
+      builder: (_, __) => _timedLayerWith(camera, controller.spec),
     );
   }
 
+  /// 包一层计时：`build` 里"选片 + 回退解析"占多少，决定要不要把它挪出 build。
+  Widget _timedLayerWith(MapCamera camera, StyleSpec spec) {
+    final sw = PerfMetrics.start();
+    try {
+      return _layerWith(camera, spec);
+    } finally {
+      PerfMetrics.recordSelect(sw);
+    }
+  }
+
   Widget _layerWith(MapCamera camera, StyleSpec spec) {
+    _syncTileRetention(spec);
     final flat = isFlatProjection(camera.projectionDelegate);
     final projector =
         flat ? const MercatorProjector() : const OrthographicProjector();
@@ -319,8 +511,7 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
     // registry from it (refreshed on every notify) rather than the parent's
     // static `imageSources` snapshot — otherwise newly registered raster images
     // would not reach the painter.
-    final imageSources =
-        widget.controller?.imageSources ?? widget.imageSources;
+    final imageSources = widget.controller?.imageSources ?? widget.imageSources;
     final state = CameraState(
       center: camera.center,
       zoom: camera.zoom,
@@ -328,18 +519,27 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
     );
 
     final desiredZ = TileSelector.coveringZoomLevel(state);
-    final selection = TileSelector.select(
+    final selection = _selectionCache.select(
       projector: projector,
       camera: state,
       desiredZ: desiredZ,
       sourceMinZoom: widget.source.minZoom,
       sourceMaxZoom: widget.source.maxZoom,
     );
-    for (final key in selection.tiles) {
-      // Fire-and-forget; guards prevent duplicate requests and setState happens
-      // when bytes arrive, not during build.
-      _ensureTile(key);
+    _visibleNow
+      ..clear()
+      ..addAll(selection.tiles);
+    // 快速旋转/拖动时，队列里堆的多是"已经转过去"的瓦片。不丢的话它们把
+    // worker 占满，前缘真正需要的瓦片排在后面——表现就是"转到哪儿，哪儿半天
+    // 才补上"。保留：当前视野内 + 补洞用的祖先。
+    if (MvtDecodePool.instance.pendingRequests > 6) {
+      MvtDecodePool.instance.cancelStale(
+        (z, x, y) =>
+            _visibleNow.contains(TileKey(z, x, y)) ||
+            _fallback.contains(TileKey(z, x, y)),
+      );
     }
+    _requestTiles(selection.tiles, camera, selection.dataZoom);
 
     // What this frame can actually draw. Resolving here (instead of inside the
     // painter) is what lets us answer the follow-up question: for the tiles with
@@ -363,35 +563,53 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
         ),
         ..._fallback.where(_retryAfter.containsKey),
       ],
-      isAvailable: (key) =>
-          _decoded.containsKey(key) || _pending.contains(key),
+      isAvailable: (key) => _decoded.containsKey(key) || _pending.contains(key),
       sourceMinZoom: widget.source.minZoom,
     )) {
       _fallback.add(ancestor);
-      _ensureTile(ancestor);
+      // 祖先瓦片只是"补洞"的垫底内容，永远排在真实瓦片后面。
+      _ensureTile(ancestor, priority: _kLowPriority);
     }
 
     _reportDiagnostics(selection);
 
-    return RepaintBoundary(
-      child: CustomPaint(
-        painter: _MvtPainter(
-          style: spec,
-          camera: camera,
-          drawTiles: draw,
-          decoded: _decoded,
-          revision: _revision,
-          opacity: widget.opacity,
-          sprite: widget.sprite,
-          renderWorldCopies: widget.renderWorldCopies,
-          sourceMinZoom: widget.source.minZoom,
-          sourceMaxZoom: widget.source.maxZoom,
-          scheme: widget.source.scheme,
-          imageSources: imageSources,
-        ),
-        child: const SizedBox.expand(),
-      ),
-    );
+    // 性能报表的就绪度/缓存占用。不挂在 onDiagnostics 上：那个回调是可选的，
+    // 而报表要能独立工作（示例里就不传回调）。
+    if (PerfMetrics.enabled) {
+      var ready = 0;
+      for (final key in selection.tiles) {
+        if (_decoded.containsKey(key)) ready++;
+      }
+      PerfMetrics.recordTiles(ready: ready, total: selection.tiles.length);
+      PerfMetrics.recordCache(
+        entries: _decoded.length,
+        cap: widget.maxCachedTiles,
+      );
+    }
+
+    return PerfProbe(
+        label: 'mvt',
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _MvtPainter(
+              style: spec,
+              camera: camera,
+              drawTiles: draw,
+              decoded: _decoded,
+              revision: _revision,
+              opacity: widget.opacity,
+              sprite: widget.sprite,
+              renderWorldCopies: widget.renderWorldCopies,
+              sourceMinZoom: widget.source.minZoom,
+              sourceMaxZoom: widget.source.maxZoom,
+              scheme: widget.source.scheme,
+              imageSources: imageSources,
+              fillBatcher: _fillBatcher,
+          lineBatcher: _lineBatcher,
+            ),
+            child: const SizedBox.expand(),
+          ),
+        ));
   }
 
   void _reportDiagnostics(TileSelection selection) {
@@ -425,7 +643,7 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
   }
 }
 
-/// One tile's decoded geometry, bucketed per source layer at decode time.
+/// One tile's decoded geometry, bucketed (and triangulated) in the decode worker.
 ///
 /// The globe projector maps vertices one by one, so a sparse segment is a screen
 /// chord that cuts across the sphere and steps at tile boundaries. MapLibre
@@ -433,28 +651,45 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
 /// bucket (`render/subdivision.ts:757-868`), with the granularity derived from
 /// the tile's zoom — so the work happens once per tile, never per frame. We use
 /// the same presets, which is why buckets are built with [z] here.
-class _DecodedTile {
-  _DecodedTile(
-    this.tile, {
-    required this.z,
-    required this.x,
-    required this.y,
-  }) {
-    final lineGranularity = mvtSubdivisionGranularity(z);
-    final fillGranularity = mvtSubdivisionGranularity(
-      z,
-      base: mvtFillBaseGranularity,
-      min: mvtFillMinGranularity,
-    );
-    for (final layer in tile.layers) {
-      fills[layer.name] = buildMvtFillBucket(layer, granularity: fillGranularity);
-      lines[layer.name] = buildMvtLineBucket(layer, granularity: lineGranularity);
-    }
-  }
+/// 线走三角带的最小线宽（屏幕像素）。
+///
+/// 细线**不要**走网格：描边是 Skia 在 raster 线程用 C++ 做的，而网格展开必须在
+/// UI 线程逐段算法线。设备实测 line 点数约为 fill 顶点的 1.3 倍，把展开搬到 UI
+/// 线程反而更贵；线越粗，Skia 描边的边际成本越高，网格才划算。1.0 只是"允许"，
+/// 真的想省得在 3px 以上才明显。
+const double _kLineMeshMinWidth = 1.0;
 
-  final MvtTile tile;
-  final Map<String, List<MvtFillPolygon>> fills = {};
-  final Map<String, List<MvtPolyline>> lines = {};
+/// LOD 旋钮（单位：屏幕像素）。抽稀容差与"小要素"阈值都以它为准。
+///
+/// 0.5px 容差：比 MapLibre 的默认 0.375px 稍大，但明显小于 0.8px——
+/// 后者在 z3 最大瓦片上能把顶点砍到 55~70%，代价是海岸线在低 z 下会"发硬"。
+/// 实测（z3 最大瓦片）：0.4px→85%/71%，0.5px 介于其间，0.8px→70%/55%。
+const double _kLodSimplifyPx =1;
+const double _kLodMinFeaturePx = 1.5;
+
+class _DecodedTile {
+  _DecodedTile.fromPayload(MvtDecodedPayload payload, {required bool keepTile})
+      : tile = keepTile ? payload.tile : null,
+        z = payload.z,
+        x = payload.x,
+        y = payload.y,
+        fills = payload.fills,
+        fillMeshes = payload.fillMeshes,
+        lines = payload.lines;
+
+  /// 原始解码结果，**只在样式里存在 symbol 层时才保留**。
+  ///
+  /// 它带着每个 feature 的 properties（最大的一块内存），而唯一的用途是
+  /// `symbolsFor()` 建标注。没有符号层时留着纯属浪费——设备上长时间旋转、
+  /// 缓存堆到 256 块时，这部分能占到三分之二。
+  final MvtTile? tile;
+
+  /// buckets 与网格都已由解码 worker 建好（含抽稀与三角化）。
+  final Map<String, List<MvtFillPolygon>> fills;
+
+  /// 与 [fills] 一一对应的网格（同下标）；`null` = 该多边形走 Path 回退。
+  final Map<String, List<MvtFillMesh?>> fillMeshes;
+  final Map<String, List<MvtPolyline>> lines;
   final Map<String, List<MvtSymbol>> _symbols = {};
 
   /// Tile coordinates, kept so symbol buckets can derive stable cross-tile keys.
@@ -472,9 +707,9 @@ class _DecodedTile {
     final cacheKey = '$sourceLayer|$placement';
     final cached = _symbols[cacheKey];
     if (cached != null) return cached;
-    final layer = tile.layers
-        .where((l) => l.name == sourceLayer)
-        .firstOrNull;
+    final decoded = tile;
+    if (decoded == null) return _symbols[cacheKey] = const [];
+    final layer = decoded.layers.where((l) => l.name == sourceLayer).firstOrNull;
     if (layer == null) return _symbols[cacheKey] = const [];
     final bucket = placement == 'line'
         ? buildMvtLineSymbolBucket(layer, z: z, x: x, y: y)
@@ -495,9 +730,14 @@ class _TileMapping {
     this.worldSize, {
     this.dashSeed,
     this.clipRing,
+    this.projectUnit,
   });
 
   final Vec2? Function(Vec2) project;
+
+  /// 球面专用：直接投影预算好的单位球坐标（省掉每点 `atan/exp + sin/cos`）。
+  /// `null` = 无预算数据或平铺模式，调用方回退到 [project]。
+  final Vec2? Function(double x, double y, double z)? projectUnit;
 
   /// Inclusive copy indices; each copy is offset by `k * worldSize` in x.
   final (int, int) copies;
@@ -520,6 +760,92 @@ class _TileMapping {
   final HorizonClippedRing? Function(List<Vec2> ring)? clipRing;
 }
 
+/// 单色填充网格的顶点/索引累加器（容量翻倍增长，跨帧复用）。
+///
+/// `ui.Vertices` 的索引在构造时被转成 **Uint16**（见 `painting.dart` 的
+/// `Vertices` 构造），所以一批最多 65535 个顶点；超了就拒收，让调用方回退 Path。
+class _MeshBatch {
+  static const int maxVertices = 65000;
+
+  Float32List _pos = Float32List(4096);
+  Uint16List _idx = Uint16List(6144);
+  int _vn = 0;
+  int _in = 0;
+
+  int get vertexCount => _vn;
+  bool get isEmpty => _in == 0;
+
+  bool canAccept(int vertices) => _vn + vertices <= maxVertices;
+
+  int addVertex(double x, double y) {
+    if ((_vn + 1) * 2 > _pos.length) {
+      final next = Float32List(_pos.length * 2);
+      next.setRange(0, _vn * 2, _pos);
+      _pos = next;
+    }
+    _pos[_vn * 2] = x;
+    _pos[_vn * 2 + 1] = y;
+    return _vn++;
+  }
+
+  void addTriangle(int a, int b, int c) {
+    if (_in + 3 > _idx.length) {
+      final next = Uint16List(_idx.length * 2);
+      next.setRange(0, _in, _idx);
+      _idx = next;
+    }
+    _idx[_in++] = a;
+    _idx[_in++] = b;
+    _idx[_in++] = c;
+  }
+
+  void clear() {
+    _vn = 0;
+    _in = 0;
+  }
+
+  /// 把顶点数回退到 [vertexCount]（**只用于还没有加索引的时候**）。
+  ///
+  /// 用于"投影到一半发现有顶点在球背"：直接丢掉已写入的顶点，比先写临时数组、
+  /// 确认全部可见再拷进来少一次循环 + 一份缓冲。
+  void truncate(int vertexCount) {
+    if (vertexCount < _vn) _vn = vertexCount;
+  }
+
+  /// 生成本帧的 [ui.Vertices]（用视图，不拷贝）。
+  ///
+  /// 用 `Vertices.raw` 而不是 `Vertices`：后者收 `List<Offset>` 并逐个转成
+  /// Float32List，等于把我们刚写好的缓冲再拷一遍——正是这次优化要消掉的开销。
+  ui.Vertices? build([String site = 'mvt.fillMesh']) {
+    if (_in == 0) return null;
+    final vertices = ui.Vertices.raw(
+      ui.VertexMode.triangles,
+      Float32List.sublistView(_pos, 0, _vn * 2),
+      indices: Uint16List.sublistView(_idx, 0, _in),
+    );
+    PerfMetrics.recordVerticesCreate();
+    ResourceLedger.created(ResourceKind.vertices, site);
+    return vertices;
+  }
+}
+
+/// 按颜色分组的网格批次池：一个颜色一批，跨帧复用缓冲。
+class _FillMeshBatcher {
+  final Map<int, _MeshBatch> _byColor = <int, _MeshBatch>{};
+
+  /// 插入顺序 = 绘制顺序（与旧实现按首次出现顺序分组的语义一致）。
+  Iterable<int> get colors => _byColor.keys;
+
+  _MeshBatch operator [](int argb) =>
+      _byColor.putIfAbsent(argb, _MeshBatch.new);
+
+  void clear() {
+    for (final batch in _byColor.values) {
+      batch.clear();
+    }
+  }
+}
+
 class _MvtPainter extends CustomPainter {
   _MvtPainter({
     required this.style,
@@ -534,6 +860,8 @@ class _MvtPainter extends CustomPainter {
     required this.sourceMaxZoom,
     required this.scheme,
     required this.imageSources,
+    required this.fillBatcher,
+    required this.lineBatcher,
   });
 
   final StyleSpec style;
@@ -551,10 +879,92 @@ class _MvtPainter extends CustomPainter {
   final TileSchemeKind scheme;
   final Map<String, ImageSource>? imageSources;
 
+  /// 填充网格的顶点缓冲池（由 State 持有，跨帧复用，避免每帧重新分配）。
+  final _FillMeshBatcher fillBatcher;
+
+  /// 线的顶点缓冲池。
+  final _FillMeshBatcher lineBatcher;
+
+  /// 本帧创建、待帧末释放的 `Vertices`（带创建点，便于账本对账）。
+  ///
+  /// **不能**在 `drawVertices` 之后立刻 dispose：此时这一帧的 `Picture` 还没被
+  /// 光栅化，提前释放原生资源有变成野指针的风险（长时间运行才暴露，表现为
+  /// 进程直接消失）。统一推到 `addPostFrameCallback` 里释放，帧已经提交完，
+  /// 既安全又不会拖到 GC。
+  final List<({ui.Vertices vertices, String site})> _pendingDispose = [];
+
+  /// 本帧创建、待帧末释放的 `ImageShader`（图像叠加层每帧都会建一个）。
+  final List<ui.ImageShader> _pendingShaders = [];
+
+  void _flushPendingVertices() {
+    if (_pendingDispose.isEmpty && _pendingShaders.isEmpty) return;
+    final verticesBatch = List.of(_pendingDispose);
+    final shaderBatch = List<ui.ImageShader>.of(_pendingShaders);
+    _pendingDispose.clear();
+    _pendingShaders.clear();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final entry in verticesBatch) {
+        entry.vertices.dispose();
+        PerfMetrics.recordVerticesDispose();
+        ResourceLedger.released(ResourceKind.vertices, entry.site);
+      }
+      for (final shader in shaderBatch) {
+        shader.dispose();
+        PerfMetrics.recordShaderDispose();
+        ResourceLedger.released(ResourceKind.imageShader, 'image_overlay.paint');
+      }
+    });
+  }
+
+  // --- 本帧绘制量（诊断用，见 `PerfMetrics.drawnTiles`） ---
+  int _frameTiles = 0;
+  int _framePlaceholders = 0;
+  int _frameFillVertices = 0;
+
+  /// 本帧的相机基（球面）：单位球点积要用，每帧只算一次。
+  ///
+  /// 以前 `projectUnit` 不传 basis 时每次调用都会重算 `cameraBasis`
+  /// （含 `sin/cos`）——那正是预算单位向量要省掉的东西。
+  ({Vec3 east, Vec3 north, Vec3 forward})? _basis;
+
+  /// 一帧内共享的瓦片映射。
+  ///
+  /// `_paintFills` / `_paintLines` 的**每个 style layer** 都会对同一块瓦片调用
+  /// `_mappingFor`，7 层 × N 块瓦片里其实只有 N 个不同结果。缓存后省掉重复的
+  /// 闭包/对象分配（每帧新建 painter，所以这份缓存天然只活一帧）。
+  final Map<TileKey, _TileMapping?> _mappingCache = {};
+
+  /// 球体裁剪圆的 Path 复用。
+  ///
+  /// `_MvtPainter` 每帧重建，实例字段存不住；而裁剪圆在**不缩放**时完全不变
+  /// （圆心=屏幕中心、半径=radiusPx，旋转不改它）。每帧新建 `Path + addOval`
+  /// 除了分配，还让 Impeller 看不到"同一个 clip"，难以复用裁剪状态。
+  static Path? _cachedClipPath;
+  static Offset? _cachedClipCenter;
+  static double _cachedClipRadius = -1;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    // 只计 MVT 这一层：`PerfMetrics.avgPaintMs` 就是矢量瓦片每帧的 CPU 绘制
+    // 成本（不含栅格底图与光栅化）。每次一个局部 Stopwatch，避免静态计时器
+    // 跨帧串味（详见 `PerfMetrics.recordPaint` 的注释）。
+    final sw = PerfMetrics.start();
+    try {
+      _paintBody(canvas, size);
+    } finally {
+      _flushPendingVertices();
+      PerfMetrics.recordPaint(sw);
+      PerfMetrics.recordDraw(
+        tiles: _frameTiles,
+        placeholders: _framePlaceholders,
+        vertices: _frameFillVertices,
+      );
+    }
+  }
 
+  /// [paint] 的实际绘制体（拆出来只是为了让计时用 try/finally 完整覆盖）。
+  void _paintBody(Canvas canvas, Size size) {
     final flat = isFlatProjection(camera.projectionDelegate);
     final projector =
         flat ? const MercatorProjector() : const OrthographicProjector();
@@ -563,16 +973,38 @@ class _MvtPainter extends CustomPainter {
       zoom: camera.zoom,
       size: ViewportSize(size.width, size.height),
     );
+    _basis = flat
+        ? null
+        : cameraBasis(
+            LatLng(state.clampedLatitude, state.center.longitude),
+          );
 
+    final clipSw = PerfMetrics.start();
     final clip = projector.clipCircle(state);
     if (clip != null) {
       canvas.save();
-      canvas.clipPath(Path()
-        ..addOval(Rect.fromCircle(
-          center: Offset(clip.center.x, clip.center.y),
-          radius: clip.radius,
-        )));
+      // `ui.Path` 没有 dispose()：native 内存只能等 GC finalizer。
+      // 圆不变时复用同一个 Path（自动旋转不改 center/radius），只有缩放/
+      // 视口变化才重建。
+      final center = Offset(clip.center.x, clip.center.y);
+      var clipPath = _cachedClipPath;
+      if (clipPath == null ||
+          _cachedClipCenter != center ||
+          _cachedClipRadius != clip.radius) {
+        clipPath = Path()
+          ..addOval(Rect.fromCircle(center: center, radius: clip.radius));
+        _cachedClipPath = clipPath;
+        _cachedClipCenter = center;
+        _cachedClipRadius = clip.radius;
+        ResourceLedger.created(
+          ResourceKind.path,
+          'mvt.clipCircle',
+          clipPath,
+        );
+      }
+      canvas.clipPath(clipPath);
     }
+    PerfMetrics.recordProbePaint('mvt.clip', clipSw);
 
     // Background layers: the style's bottom-most paint, drawn first so every
     // later layer composites over it. Painted *inside* the globe clip — on a
@@ -589,11 +1021,18 @@ class _MvtPainter extends CustomPainter {
     // are independent knobs: the style background covers this canvas once
     // loaded; GeoMapOptions.background shows while loading, outside the globe
     // disc, and under raster-only setups.
+    final bgSw = PerfMetrics.start();
     _paintBackgrounds(canvas, size);
+    PerfMetrics.recordProbePaint('mvt.bg', bgSw);
 
     // Placeholders (loaded ancestors) first, then exact tiles / child
     // generations, so a loaded tile always wins over its coarse stand-in.
     final drawOrder = drawTiles.drawOrder;
+    // 诊断：本帧要画多少块、其中多少块是占位祖先。
+    // `drawOrder` 已经去重（placeholder / ready 各自 dedupe），所以这里就是
+    // "实际进入绘制循环的瓦片数"。
+    _frameTiles = drawOrder.length;
+    _framePlaceholders = drawTiles.placeholders.length;
 
     // Symbol layers are deferred: they must be painted outside the disc clip.
     // MapLibre does not clip a label at the horizon — it decides per symbol
@@ -616,9 +1055,15 @@ class _MvtPainter extends CustomPainter {
       final sourceLayer = layer.sourceLayer;
       if (sourceLayer == null) continue;
       if (layer.type == 'fill') {
-        _paintFills(canvas, layer, sourceLayer, projector, state, flat, drawOrder);
+        final sw = PerfMetrics.start();
+        _paintFills(
+            canvas, layer, sourceLayer, projector, state, flat, drawOrder);
+        PerfMetrics.recordProbePaint('mvt.fills', sw);
       } else if (layer.type == 'line') {
-        _paintLines(canvas, layer, sourceLayer, projector, state, flat, drawOrder);
+        final sw = PerfMetrics.start();
+        _paintLines(
+            canvas, layer, sourceLayer, projector, state, flat, drawOrder);
+        PerfMetrics.recordProbePaint('mvt.lines', sw);
       } else if (layer.type == 'symbol') {
         symbolLayers.add(layer);
       }
@@ -627,6 +1072,7 @@ class _MvtPainter extends CustomPainter {
     if (clip != null) canvas.restore();
 
     for (final layer in symbolLayers) {
+      final sw = PerfMetrics.start();
       _paintSymbols(
         canvas,
         layer,
@@ -636,6 +1082,7 @@ class _MvtPainter extends CustomPainter {
         flat,
         drawOrder,
       );
+      PerfMetrics.recordProbePaint('mvt.symbols', sw);
     }
   }
 
@@ -654,12 +1101,21 @@ class _MvtPainter extends CustomPainter {
     paintImageOverlay(
       canvas,
       size,
+      // 图像叠加层每帧都会新建 Vertices + ImageShader：都推到帧末释放，
+      // 否则 native 堆会以每帧「图片快照」的量级泄漏。
+      deferVertices: (v) =>
+          _pendingDispose.add((vertices: v, site: 'image_overlay.paint')),
+      deferShader: _pendingShaders.add,
       camera: camera,
       image: img.image,
       bounds: img.bounds,
       opacity: o,
       mercatorSampling: layer.boolean('mercator-sampling', ctx) ?? false,
       subdivisions: img.subdivisions,
+      brightnessMin: layer.number('raster-brightness-min', ctx) ?? 0,
+      brightnessMax: layer.number('raster-brightness-max', ctx) ?? 1,
+      contrast: layer.number('raster-contrast', ctx) ?? 0,
+      saturation: layer.number('raster-saturation', ctx) ?? 0,
     );
   }
 
@@ -702,54 +1158,122 @@ class _MvtPainter extends CustomPainter {
   ) {
     final ctx0 = ExpressionContext(zoom: camera.zoom);
     // MapLibre draws a fill as two programs: the fill itself, and `fill_outline`,
-    // a 1 px antialiased band along every ring edge
-    // (`shaders/glsl/fill_outline.fragment.glsl:16-18` — distance to the edge,
-    // `1 - smoothstep(0, 1, dist)`). Two consequences:
+    // a 1 px antialiased band along every ring edge. Canvas 没有顶点着色器可用，
+    // 旧实现把这条带子画成同一批 ring 的 1px stroke（与填充同色）。
     //
-    //  * an unset `fill-outline-color` means "outline in the fill's own colour",
-    //    not "no outline" — `style/properties.ts:616-620` leaves it undefined and
-    //    `style/style_layer/fill_style_layer.ts:30-32` copies `fill-color` in;
-    //  * `fill-antialias: false` turns the band off.
-    //
-    // Canvas has no vertex-shader trick for it, so the band becomes a 1 px
-    // `stroke` of the same rings. Close enough: same colour, same width, the
-    // stroke straddles the edge instead of hugging it.
+    // 现在填充主体走 `drawVertices`（网格），只有**回退**的多边形（带洞 / 球背 /
+    // 超顶点上限 / 自交）才会建 Path 并画这条带子。
     final antialias = layer.valueOf('fill-antialias', ctx0) != false;
 
+    // 颜色常量快路径：`fill-color` / `fill-opacity` / `fill-outline-color` 都不随
+    // 要素变化时，每帧只求值一次。世界国界有上万个多边形，逐多边形建
+    // `ExpressionContext` + 解析颜色曾经是 paint 的主要成本之一。
+    //
+    // **不能把 `filter` 也算进这个条件**：filter 是独立编译的谓词，paint 属性
+    // 常量只说明"每个要素同色"，不代表"每个要素都画"。旧实现要求
+    // `identical(layer.filter, matchAllFeatures)` 才走快路径，结果国界样式
+    // （按 class 过滤）全部退回慢路径，又变成逐多边形建上下文求颜色。
+    // 正确做法：颜色常量与 filter 解耦——循环里仍然 `matches`，只是不再求值颜色。
+    final colorConstant = (layer.paint['fill-color']?.isFeatureConstant ?? true) &&
+        (layer.paint['fill-opacity']?.isFeatureConstant ?? true) &&
+        (layer.paint['fill-outline-color']?.isFeatureConstant ?? true);
+
+    var constantFill = 0;
+    var constantOutline = 0;
+    if (colorConstant) {
+      final color = layer.color('fill-color', ctx0);
+      final alpha = (layer.number('fill-opacity', ctx0) ?? 1) * opacity;
+      if (color == null || alpha <= 0) return;
+      constantFill = _argb(color, alpha);
+      constantOutline =
+          _argb(layer.color('fill-outline-color', ctx0) ?? color, alpha);
+    }
+
+    fillBatcher.clear();
+    // 回退路径按 (fill, outline) 分组，与旧行为一致。
     final fills = <(int, int), Path>{};
     final outlines = <(int, int), Path>{};
     final order = <(int, int)>[];
 
     for (final key in drawTiles) {
-      final buckets = decoded[key]?.fills[sourceLayer];
-      if (buckets == null) continue;
+      final tile = decoded[key];
+      final buckets = tile?.fills[sourceLayer];
+      if (tile == null || buckets == null) continue;
+      final meshes = tile.fillMeshes[sourceLayer];
       final mapping = _mappingFor(key, projector, state, flat);
       if (mapping == null) continue;
-      for (final polygon in buckets) {
-        if (!layer.matches(polygon.properties, camera.zoom)) continue;
-        final ctx = ExpressionContext(
-          zoom: camera.zoom,
-          properties: polygon.properties,
-        );
-        final color = layer.color('fill-color', ctx);
-        final alpha = (layer.number('fill-opacity', ctx) ?? 1) * opacity;
-        if (color == null || alpha <= 0) continue;
 
-        final outlineColor = layer.color('fill-outline-color', ctx) ?? color;
-        final fillArgb = _argb(color, alpha);
-        final outlineArgb = _argb(outlineColor, alpha);
+      for (var i = 0; i < buckets.length; i++) {
+        final polygon = buckets[i];
+        final int fillArgb;
+        final int outlineArgb;
+        if (colorConstant) {
+          // 颜色已预求值，但 filter 仍要逐要素判断（paint 常量 ≠ 全画）。
+          if (!layer.matches(polygon.properties, camera.zoom)) continue;
+          fillArgb = constantFill;
+          outlineArgb = constantOutline;
+        } else {
+          if (!layer.matches(polygon.properties, camera.zoom)) continue;
+          final ctx = ExpressionContext(
+            zoom: camera.zoom,
+            properties: polygon.properties,
+          );
+          final color = layer.color('fill-color', ctx);
+          final alpha = (layer.number('fill-opacity', ctx) ?? 1) * opacity;
+          if (color == null || alpha <= 0) continue;
+          fillArgb = _argb(color, alpha);
+          outlineArgb =
+              _argb(layer.color('fill-outline-color', ctx) ?? color, alpha);
+        }
 
-        var group = (fillArgb, outlineArgb);
+        final mesh = meshes != null && i < meshes.length ? meshes[i] : null;
+        if (mesh != null && _appendFillMesh(fillArgb, mesh, mapping)) {
+          _frameFillVertices += mesh.vertexCount;
+          continue;
+        }
+        // 回退路径：按环的点数估算"实际喂给 Path 的顶点"。
+        for (final ring in polygon.rings) {
+          _frameFillVertices += ring.length;
+        }
+
+        final group = (fillArgb, outlineArgb);
         var fillPath = fills[group];
         if (fillPath == null) {
           fillPath = fills[group] = Path()..fillType = PathFillType.nonZero;
+          ResourceLedger.created(
+            ResourceKind.path,
+            'mvt.fillPath',
+            fillPath,
+          );
           if (antialias) {
             outlines[group] = Path()..fillType = PathFillType.nonZero;
+            ResourceLedger.created(
+              ResourceKind.path,
+              'mvt.outlinePath',
+              outlines[group],
+            );
           }
           order.add(group);
         }
         _addPolygon(fillPath, outlines[group], polygon, mapping);
       }
+    }
+
+    // 网格：每个颜色一次 drawVertices，不再有逐顶点的 Path 命令与 Offset 分配。
+    for (final argb in fillBatcher.colors) {
+      final vertices = fillBatcher[argb].build();
+      if (vertices == null) continue;
+      canvas.drawVertices(
+        vertices,
+        BlendMode.srcOver,
+        Paint()
+          ..color = ui.Color(argb)
+          // 关掉 AA：`drawVertices` 逐三角形光栅化，共边的两个三角形各自半覆盖，
+          // 半透明填充会显出"发丝接缝"；关掉时共边覆盖精确、无缝。代价是外轮廓
+          // 有锯齿——由样式里的 line 层（国界线）覆盖。
+          ..isAntiAlias = false,
+      );
+      _pendingDispose.add((vertices: vertices, site: 'mvt.fillMesh'));
     }
 
     for (final group in order) {
@@ -773,6 +1297,41 @@ class _MvtPainter extends CustomPainter {
     }
   }
 
+  /// 把一个多边形的网格追加进 [_fillBatcher]。
+  ///
+  /// 返回 `false` 表示"这条几何不能走网格"：有顶点在球背（需要按地平线裁剪，
+  /// 只有 `clipRing` 会做）或超出单批容量。调用方随后回退到 Path 路径。
+  bool _appendFillMesh(int argb, MvtFillMesh mesh, _TileMapping mapping) {
+    final n = mesh.vertexCount;
+    final batch = fillBatcher[argb];
+    if (!batch.canAccept(n)) return false;
+
+    // 直接写进目标批，不再走"临时数组 → 再拷一遍"：逐顶点少一次读+写，
+    // 也省掉一块每帧都要检查长度的 scratch 缓冲。
+    //
+    // 代价是不能"预先知道有没有顶点在球背"。那就先写，遇到隐藏顶点再
+    // `truncate` 回滚——索引还没加，回滚只看顶点计数，没有副作用。
+    final base = batch.vertexCount;
+    final project = mapping.project;
+    for (var i = 0; i < n; i++) {
+      final p = project(Vec2(mesh.positions[i * 2], mesh.positions[i * 2 + 1]));
+      if (p == null) {
+        batch.truncate(base);
+        return false;
+      }
+      batch.addVertex(p.x, p.y);
+    }
+    final indices = mesh.indices;
+    for (var t = 0; t < indices.length; t += 3) {
+      batch.addTriangle(
+        base + indices[t],
+        base + indices[t + 1],
+        base + indices[t + 2],
+      );
+    }
+    return true;
+  }
+
   // --- symbol ----------------------------------------------------------------
 
   /// Labels from every drawn tile through one placer.
@@ -791,9 +1350,9 @@ class _MvtPainter extends CustomPainter {
   ) {
     // `symbol-placement` depends only on zoom, so read it once per layer and let
     // `_DecodedTile` pick the matching sampler (point vs. line midpoints).
-    final placement =
-        layer.string('symbol-placement', ExpressionContext(zoom: camera.zoom)) ??
-            'point';
+    final placement = layer.string(
+            'symbol-placement', ExpressionContext(zoom: camera.zoom)) ??
+        'point';
     final symbols = <SymbolSpec>[];
     var order = 0;
     var collisionGroup = 0;
@@ -860,9 +1419,24 @@ class _MvtPainter extends CustomPainter {
       final alpha = (layer.number('line-opacity', ctx) ?? 1) * opacity;
       if (color == null || alpha <= 0 || width <= 0) return;
       final dash = _dashPattern(layer, ctx);
-      final patternPx =
-          dash == null ? null : [for (final v in dash) v * width];
+      final patternPx = dash == null ? null : [for (final v in dash) v * width];
+
+      // === 三角带路径（实线 + 够宽 + 常量样式）===
+      //
+      // 注意这**不是**把 fill 那套 earcut 搬过来：线要按"屏幕空间宽度"向两侧
+      // 挤出，所以每个顶点的偏移必须每帧现算（相机一变，方向就变）。
+      //
+      // 虚线不走网格：dash 的相位是沿弧长算的，展开等于自己重做一遍 dash 切分，
+      // 收益抵不过复杂度，直接留给 Skia 描边。
+      if (dash == null &&
+          width >= _kLineMeshMinWidth &&
+          _tryPaintLineMesh(canvas, layer, sourceLayer, projector, state, flat,
+              drawTiles, _argb(color, alpha), width)) {
+        return;
+      }
+
       final path = Path();
+      ResourceLedger.created(ResourceKind.path, 'mvt.linePath', path);
       var any = false;
       for (final key in drawTiles) {
         final buckets = decoded[key]?.lines[sourceLayer];
@@ -882,6 +1456,10 @@ class _MvtPainter extends CustomPainter {
           ..strokeWidth = width
           ..strokeCap = cap
           ..strokeJoin = join
+          // 亚像素线关 AA：`provinces`(0.4px)/虚线(0.6px) 在 3x DPR 下仍覆盖
+          // 1~2 个物理像素，AA 的覆盖率计算换不来可见收益，却是 raster 的
+          // 实打实成本（每段 2 个三角形 + 覆盖率混合）。
+          ..isAntiAlias = width >= 1.0
           ..color = ui.Color(_argb(color, alpha)),
       );
       return;
@@ -924,6 +1502,8 @@ class _MvtPainter extends CustomPainter {
           ..strokeWidth = group.$2
           ..strokeCap = cap
           ..strokeJoin = join
+          // 与常量分支同理：只有 >=1px 的线值得付 AA 的光栅化成本。
+          ..isAntiAlias = group.$2 >= 1.0
           ..color = ui.Color(group.$1),
       );
     });
@@ -941,6 +1521,18 @@ class _MvtPainter extends CustomPainter {
     CameraState state,
     bool flat,
   ) {
+    if (_mappingCache.containsKey(key)) return _mappingCache[key];
+    final result = _buildMapping(key, projector, state, flat);
+    _mappingCache[key] = result;
+    return result;
+  }
+
+  _TileMapping? _buildMapping(
+    TileKey key,
+    GeoProjector projector,
+    CameraState state,
+    bool flat,
+  ) {
     if (!flat) {
       LatLng toLatLng(Vec2 p) => _latLng(key, key.x, p.x, p.y);
       Vec2? project(Vec2 p) => projector.project(toLatLng(p), state);
@@ -948,6 +1540,8 @@ class _MvtPainter extends CustomPainter {
         project,
         (0, 0),
         state.worldSize,
+        projectUnit: (x, y, z) =>
+            projector.projectUnit(Vec3(x, y, z), state, basis: _basis),
         clipRing: (ring) => clipRingToHorizon(
           [for (final p in ring) toLatLng(p)],
           state,
@@ -999,6 +1593,186 @@ class _MvtPainter extends CustomPainter {
         tileY: key.y,
         extent: 1,
       );
+
+  // --- line mesh -------------------------------------------------------------
+
+  /// 投影缓冲（线的展开逐帧要做，复用避免每帧分配）。
+  Float32List _lineScratch = Float32List(0);
+  Float32List _lineOffset = Float32List(0);
+  Uint8List _lineValid = Uint8List(0);
+
+  /// 尝试把一层的线全部展开成三角带并绘制。
+  ///
+  /// 返回 `false` 表示"这一层不适合网格"（有顶点落在球背、或超出批次容量），
+  /// 调用方会退回原来的 `drawPath` 描边——**整层一起退**，避免同一层里一半网格
+  /// 一半描边导致线宽/接缝不一致。
+  bool _tryPaintLineMesh(
+    Canvas canvas,
+    StyleLayer layer,
+    String sourceLayer,
+    GeoProjector projector,
+    CameraState state,
+    bool flat,
+    List<TileKey> drawTiles,
+    int argb,
+    double width,
+  ) {
+    lineBatcher.clear();
+    final batch = lineBatcher[argb];
+    var count = 0;
+    for (final key in drawTiles) {
+      final buckets = decoded[key]?.lines[sourceLayer];
+      if (buckets == null) continue;
+      final mapping = _mappingFor(key, projector, state, flat);
+      if (mapping == null) continue;
+      for (final line in buckets) {
+        if (!layer.matches(line.properties, camera.zoom)) continue;
+        if (!_appendLineQuad(
+            batch, line.points, line.unitXYZ, mapping, width * 0.5)) {
+          lineBatcher.clear();
+          return false; // 整层回退
+        }
+        count++;
+      }
+    }
+    if (count == 0) return false;
+
+    final vertices = batch.build('mvt.lineMesh');
+    if (vertices == null) return false;
+    canvas.drawVertices(
+      vertices,
+      BlendMode.srcOver,
+      Paint()
+        ..color = ui.Color(argb)
+        // 线比面更需要抗锯齿；连续带上的接缝比面里那些三角形接缝不明显。
+        ..isAntiAlias = true,
+    );
+    _pendingDispose.add((vertices: vertices, site: 'mvt.lineMesh'));
+    return true;
+  }
+
+  /// 把一条折线展开成三角带（每段 4 顶点 2 三角形，顶点处用 miter 角相连）。
+  ///
+  /// 宽度是**屏幕像素**，所以偏移在投影之后按屏幕方向算：`normal = (-dy, dx)`。
+  /// 顶点处取前后两段法线的角平分方向、长度 `halfWidth / cos(θ/2)`，并把过长的
+  /// miter 尖角截断（等价于 Skia 的 miterLimit）。
+  bool _appendLineQuad(
+    _MeshBatch batch,
+    List<Vec2> points,
+    Float32List? unitXYZ,
+    _TileMapping mapping,
+    double halfWidth,
+  ) {
+    final n = points.length;
+    if (n < 2) return false;
+    if (_lineScratch.length < n * 2) {
+      _lineScratch = Float32List(n * 2);
+      _lineOffset = Float32List(n * 2);
+      _lineValid = Uint8List(n);
+    }
+
+    final project = mapping.project;
+    final projectUnit = mapping.projectUnit;
+    final useUnits = unitXYZ != null && projectUnit != null;
+    var validCount = 0;
+    for (var i = 0; i < n; i++) {
+      final p = useUnits
+          ? projectUnit(
+              unitXYZ[i * 3], unitXYZ[i * 3 + 1], unitXYZ[i * 3 + 2])
+          : project(points[i]);
+      if (p == null) {
+        _lineValid[i] = 0;
+        continue;
+      }
+      _lineValid[i] = 1;
+      _lineScratch[i * 2] = p.x;
+      _lineScratch[i * 2 + 1] = p.y;
+      validCount++;
+    }
+    if (validCount < 2) return false;
+    if (!batch.canAccept((validCount - 1) * 4)) return false;
+
+    // 每个顶点的偏移向量。
+    for (var i = 0; i < n; i++) {
+      if (_lineValid[i] == 0) continue;
+      final hasPrev = i > 0 && _lineValid[i - 1] == 1;
+      final hasNext = i + 1 < n && _lineValid[i + 1] == 1;
+      final x = _lineScratch[i * 2];
+      final y = _lineScratch[i * 2 + 1];
+
+      var nx1 = 0.0, ny1 = 0.0, nx2 = 0.0, ny2 = 0.0;
+      if (hasPrev) {
+        final dx = x - _lineScratch[(i - 1) * 2];
+        final dy = y - _lineScratch[(i - 1) * 2 + 1];
+        final len = math.sqrt(dx * dx + dy * dy);
+        if (len > 1e-9) {
+          nx1 = -dy / len;
+          ny1 = dx / len;
+        }
+      }
+      if (hasNext) {
+        final dx = _lineScratch[(i + 1) * 2] - x;
+        final dy = _lineScratch[(i + 1) * 2 + 1] - y;
+        final len = math.sqrt(dx * dx + dy * dy);
+        if (len > 1e-9) {
+          nx2 = -dy / len;
+          ny2 = dx / len;
+        }
+      }
+      if (!hasPrev) {
+        nx1 = nx2;
+        ny1 = ny2;
+      }
+      if (!hasNext) {
+        nx2 = nx1;
+        ny2 = ny1;
+      }
+
+      var mx = nx1 + nx2;
+      var my = ny1 + ny2;
+      final ml = math.sqrt(mx * mx + my * my);
+      if (ml < 1e-6) {
+        mx = nx1;
+        my = ny1;
+      } else {
+        mx /= ml;
+        my /= ml;
+      }
+      var scale = halfWidth;
+      final cosHalf = mx * nx1 + my * ny1;
+      if (cosHalf > 0.25) scale = halfWidth / cosHalf;
+      const miterLimit = 4.0;
+      if (scale > halfWidth * miterLimit) scale = halfWidth * miterLimit;
+
+      _lineOffset[i * 2] = mx * scale;
+      _lineOffset[i * 2 + 1] = my * scale;
+    }
+
+    // 逐段发射。
+    var any = false;
+    for (var i = 0; i + 1 < n; i++) {
+      if (_lineValid[i] == 0 || _lineValid[i + 1] == 0) continue;
+      final i0 = i * 2;
+      final i1 = (i + 1) * 2;
+      final ax = _lineScratch[i0] + _lineOffset[i0];
+      final ay = _lineScratch[i0 + 1] + _lineOffset[i0 + 1];
+      final bx = _lineScratch[i0] - _lineOffset[i0];
+      final by = _lineScratch[i0 + 1] - _lineOffset[i0 + 1];
+      final cx = _lineScratch[i1] + _lineOffset[i1];
+      final cy = _lineScratch[i1 + 1] + _lineOffset[i1 + 1];
+      final dx = _lineScratch[i1] - _lineOffset[i1];
+      final dy = _lineScratch[i1 + 1] - _lineOffset[i1 + 1];
+
+      final va = batch.addVertex(ax, ay);
+      final vb = batch.addVertex(bx, by);
+      final vc = batch.addVertex(cx, cy);
+      final vd = batch.addVertex(dx, dy);
+      batch.addTriangle(va, vb, vd);
+      batch.addTriangle(va, vd, vc);
+      any = true;
+    }
+    return any;
+  }
 
   /// Adds one polygon to [fill] and, when [outline] is given, its edges to
   /// [outline] as well.
@@ -1109,7 +1883,8 @@ class _MvtPainter extends CustomPainter {
           } else {
             phase = seed(
               runStart!,
-              (runLast!.x - runStart!.x).abs() >= (runLast!.y - runStart!.y).abs(),
+              (runLast!.x - runStart!.x).abs() >=
+                  (runLast!.y - runStart!.y).abs(),
             );
           }
           for (final dash in dashPolyline(run, dashPx, phase: phase)) {
@@ -1127,8 +1902,17 @@ class _MvtPainter extends CustomPainter {
 
       // Points are already subdivided in tile space (see `_DecodedTile`), so
       // projecting them one by one follows the sphere on both projections.
-      for (final p in line.points) {
-        final s = mapping.project(p);
+      // When the decoder pre-baked unit-sphere coordinates, use those instead:
+      // the per-point `atan/exp + sin/cos` was the hot part of this loop.
+      final points = line.points;
+      final units = line.unitXYZ;
+      final projectUnit = mapping.projectUnit;
+      final useUnits = units != null && projectUnit != null;
+      for (var i = 0; i < points.length; i++) {
+        final p = points[i];
+        final s = useUnits
+            ? projectUnit(units[i * 3], units[i * 3 + 1], units[i * 3 + 2])
+            : mapping.project(p);
         if (s == null) {
           flush();
           continue;

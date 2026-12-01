@@ -32,6 +32,45 @@ class PolarCapMesh {
   int get vertexCount => (cols + 1) * (rows + 1);
 }
 
+/// Cache key for [PolarCapBuilder.buildSpan].
+///
+/// The mesh is a pure function of `(startLng, spanLng, north, lngSteps,
+/// latSteps)` — and in the wedge regime `startLng`/`spanLng` come straight
+/// from the tile grid, so the same few keys repeat every frame.
+class _CapMeshKey {
+  const _CapMeshKey(
+    this.startLng,
+    this.spanLng,
+    this.north,
+    this.lngSteps,
+    this.latSteps,
+  );
+
+  final double startLng;
+  final double spanLng;
+  final bool north;
+  final int lngSteps;
+  final int latSteps;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CapMeshKey &&
+      other.startLng == startLng &&
+      other.spanLng == spanLng &&
+      other.north == north &&
+      other.lngSteps == lngSteps &&
+      other.latSteps == latSteps;
+
+  @override
+  int get hashCode => Object.hash(
+        startLng.hashCode,
+        spanLng.hashCode,
+        north,
+        lngSteps,
+        latSteps,
+      );
+}
+
 /// The visible part of the polar cap, as a longitude interval.
 ///
 /// [startLng] is deliberately **unwrapped**: an arc that crosses the
@@ -125,6 +164,68 @@ class PolarCapBuilder {
     }
     return PolarCapMesh(unit, _indicesFor(nl, nr), nl, nr, latRows);
   }
+
+  /// Cached variant of [buildSpan].
+  ///
+  /// The cap mesh is rebuilt **every frame** in the wedge regime: one strip
+  /// per visible column, so a z3 globe spends ~60 mesh builds per frame —
+  /// each allocating a `Float32List` of `(lngSteps + 1) × (latSteps + 1) × 3`
+  /// floats plus a fresh index list. Measured on device: 1754 mesh builds
+  /// per second while `drawTile` only ran 181 times.
+  ///
+  /// The mesh depends only on `(startLng, spanLng, north, lngSteps,
+  /// latSteps)`. In the wedge regime those come from the tile grid and repeat
+  /// exactly every frame, so a small LRU cache turns the rebuilds into hits.
+  ///
+  /// The cached mesh is **read-only** — callers must not mutate [PolarCapMesh.unit]
+  /// or [PolarCapMesh.indices].
+  static PolarCapMesh buildSpanCached({
+    required double startLng,
+    required double spanLng,
+    required bool north,
+    int lngSteps = 1,
+    int latSteps = 8,
+  }) {
+    final key = _CapMeshKey(
+      startLng,
+      spanLng,
+      north,
+      lngSteps.clamp(1, _maxLngSteps),
+      latSteps.clamp(1, GeoEngineTuning.subdivMax),
+    );
+    final cached = _meshCache[key];
+    if (cached != null) {
+      // Refresh LRU position.
+      _meshCache.remove(key);
+      _meshCache[key] = cached;
+      return cached;
+    }
+    final mesh = buildSpan(
+      startLng: startLng,
+      spanLng: spanLng,
+      north: north,
+      lngSteps: lngSteps,
+      latSteps: latSteps,
+    );
+    _meshCache[key] = mesh;
+    while (_meshCache.length > _meshCacheCap) {
+      _meshCache.remove(_meshCache.keys.first);
+    }
+    return mesh;
+  }
+
+  /// LRU cache of cap meshes. Small on purpose: the wedge regime cycles
+  /// through a handful of columns, so a few dozen entries cover it.
+  static final Map<_CapMeshKey, PolarCapMesh> _meshCache = {};
+
+  /// Maximum number of cached cap meshes.
+  static const int _meshCacheCap = 128;
+
+  /// Number of cached cap meshes (diagnostics).
+  static int get meshCacheSize => _meshCache.length;
+
+  /// Drop all cached cap meshes.
+  static void clearMeshCache() => _meshCache.clear();
 
   /// True when the cap is front-facing for this camera.
   static bool isVisible({required CameraState camera, required bool north}) {

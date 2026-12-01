@@ -23,6 +23,7 @@ import 'package:geo_map_core/geo_map_core.dart';
 import 'package:latlong2/latlong.dart' show LatLng;
 
 import 'test_helpers.dart';
+import 'package:geo_map/src/style/mvt_decode_pool.dart';
 
 const LatLng _center = LatLng(35.0, 104.0);
 
@@ -105,6 +106,10 @@ Future<ui.Image> _renderRaster({
 }
 
 void main() {
+  // widget 测试是 fake-async：isolate 回包不会被驱动，强制走内联解码。
+  // 常驻 worker 的路径由 mvt_decode_pool_test.dart 用真实异步覆盖。
+  setUpAll(() => MvtDecodePool.useInline = true);
+
   testWidgets('raster renders on 2D (Mercator fast path)',
       (WidgetTester tester) async {
     final ui.Image image = (await tester.runAsync(() async {

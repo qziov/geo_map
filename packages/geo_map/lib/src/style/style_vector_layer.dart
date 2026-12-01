@@ -20,6 +20,7 @@ import 'package:geo_map_core/geo_map_core.dart';
 import 'package:latlong2/latlong.dart' show LatLng;
 
 import '../camera/projection_mode.dart' show isFlatProjection;
+import '../diagnostics/resource_ledger.dart';
 import '../globe/image_overlay.dart' show ImageSource, paintImageOverlay;
 import '../vendor/flutter_map_camera/flutter_map_camera.dart';
 import 'sprite_atlas.dart';
@@ -392,7 +393,9 @@ class _StyleVectorPainter extends CustomPainter {
   /// `_drawDashed` 一致）；flat 模式下多个 world copy 复用同一个预计算
   /// 结果，接缝处不续拍是当前的已知限制。
   static ui.Path _dashedStroke(ui.Path source, List<double> patternPx) {
+    // `ui.Path` 没有 dispose()：native 内存只能等 GC finalizer。
     final out = ui.Path();
+    ResourceLedger.created(ResourceKind.path, 'style.dashedStroke', out);
     for (final metric in source.computeMetrics()) {
       var distance = 0.0;
       var index = 0;
@@ -514,6 +517,8 @@ class _StyleVectorPainter extends CustomPainter {
   ) {
     final fill = Path();
     final stroke = Path();
+    ResourceLedger.created(ResourceKind.path, 'style.fillPath', fill);
+    ResourceLedger.created(ResourceKind.path, 'style.strokePath', stroke);
     var any = false;
 
     // A long edge must be split before projecting or it is drawn as a straight

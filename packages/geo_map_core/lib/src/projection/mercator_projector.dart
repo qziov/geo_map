@@ -45,7 +45,13 @@ class MercatorProjector extends GeoProjector {
   }
 
   @override
-  Vec2? projectUnit(Vec3 unit, CameraState camera) => project(unit.toLatLng(), camera);
+  Vec2? projectUnit(
+    Vec3 unit,
+    CameraState camera, {
+    ({Vec3 east, Vec3 north, Vec3 forward})? basis,
+    Vec2? out,
+  }) =>
+      project(unit.toLatLng(), camera);
 
   @override
   LatLng? unproject(Vec2 screen, CameraState camera) {

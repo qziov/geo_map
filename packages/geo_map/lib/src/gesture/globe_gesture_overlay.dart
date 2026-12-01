@@ -1,18 +1,29 @@
 /// Gesture overlay for the globe/flat engine — verbatim port of the lab
 /// host's interaction logic (tap / double-tap / fling / pan / anchor pinch /
 /// wheel zoom), wired to [GeoMapController] instead of Riverpod providers.
+///
+/// 惯性（fling）的两条纪律：
+/// 1. **只有一条来源**——`GestureDetector.onScaleEnd` 的 `details.velocity`。
+///    Flutter 的 `VelocityTracker` 是多采样最小二乘估计，比自己拿 8 个点算准；
+///    以前 `Listener.onPointerUp` 又补一次自估速度，因为事件由内向外派发，它
+///    反而**覆盖**了更准的那个，还让视角在松手瞬间跳一下。
+/// 2. **由 vsync [Ticker] 采样一条解析曲线**（[FlingCurve]），不是
+///    `Timer.periodic(16ms)` + 每 tick 乘衰减系数：定时器不受 vsync 约束、
+///    16ms 在 90/120Hz 屏上不整除、衰减绑在帧数上掉帧就变形。
 library;
 
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart'
     show PointerScrollEvent, PointerSignalEvent;
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/widgets.dart';
 
 import 'package:latlong2/latlong.dart';
 
 import '../camera/geo_map_controller.dart';
+import '../diagnostics/perf_metrics.dart' show PerfMetrics;
+import 'fling_curve.dart';
 
 class GlobeGestureOverlay extends StatefulWidget {
   const GlobeGestureOverlay({
@@ -34,51 +45,58 @@ class GlobeGestureOverlay extends StatefulWidget {
   State<GlobeGestureOverlay> createState() => _GlobeGestureOverlayState();
 }
 
-class _GlobeGestureOverlayState extends State<GlobeGestureOverlay> {
+class _GlobeGestureOverlayState extends State<GlobeGestureOverlay>
+    with SingleTickerProviderStateMixin {
   static const _tapSlop = 12.0;
   static const _tapMaxMs = 400;
-  static const _flingMinVelocity = 600.0;
+
+  /// 惯性曲线参数集中在这里：时间常数 0.30s、起手 ≥600px/s、限幅 4000px/s。
+  static const FlingCurve _flingCurve = FlingCurve();
 
   int? _tapPointer;
   Offset? _tapStart;
   DateTime? _tapStartAt;
-  final List<(Offset, Duration)> _samples = [];
   Offset? _lastTapPos;
   DateTime? _lastTapAt;
   Offset? _lastFocal;
   double _lastScale = 1;
-  Timer? _fling;
+
+  /// 本次手势是否出现过 ≥2 指。双指缩放结束后不该甩惯性。
+  bool _multiPointer = false;
+
+  /// 复用的 vsync 计时器（`SingleTickerProviderStateMixin` 只允许建一条）。
+  Ticker? _flingTicker;
+
+  /// 惯性方向（单位向量）与起手速度（px/s）。
+  Offset _flingDir = Offset.zero;
+  double _flingV0 = 0;
+
+  /// 已经应用掉的累计位移（px），用于把解析曲线换成每帧增量。
+  double _flingApplied = 0;
 
   double get _minZoom => widget.minZoom ?? widget.controller.minZoom;
   double get _maxZoom => widget.maxZoom ?? widget.controller.maxZoom;
 
   @override
   void dispose() {
-    _fling?.cancel();
+    _stopFling();
+    _flingTicker?.dispose();
     super.dispose();
   }
 
   void _onPointerDown(PointerDownEvent e) {
-    _fling?.cancel();
+    _stopFling();
+    // 自动旋转要避让手势：按下即暂停，松手后延迟恢复。
+    widget.controller.noteUserInteraction();
     if (_tapPointer != null) {
       // A second finger means a pinch, not a tap/fling.
       _tapPointer = null;
       _tapStart = null;
-      _samples.clear();
       return;
     }
     _tapPointer = e.pointer;
     _tapStart = e.localPosition;
     _tapStartAt = DateTime.now();
-    _samples
-      ..clear()
-      ..add((e.localPosition, e.timeStamp));
-  }
-
-  void _onPointerMove(PointerMoveEvent e) {
-    if (e.pointer != _tapPointer) return;
-    _samples.add((e.localPosition, e.timeStamp));
-    if (_samples.length > 8) _samples.removeAt(0);
   }
 
   void _onPointerUp(PointerUpEvent e) {
@@ -94,11 +112,8 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay> {
     _tapStart = null;
     _tapStartAt = null;
 
-    if (!isTap) {
-      _startFling(_estimateVelocity());
-      _samples.clear();
-      return;
-    }
+    // 惯性的唯一入口是 `onScaleEnd`（见它的注释），这里只管点击/双击。
+    if (!isTap) return;
 
     final now = DateTime.now();
     if (_lastTapPos != null &&
@@ -107,7 +122,6 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay> {
         (e.localPosition - _lastTapPos!).distance <= _tapSlop) {
       _lastTapPos = null;
       _lastTapAt = null;
-      _samples.clear();
       final nextZoom = (widget.controller.zoom + 1).clamp(_minZoom, _maxZoom);
       widget.controller.zoomAround(e.localPosition, nextZoom);
       return;
@@ -126,40 +140,50 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay> {
     }
   }
 
-  /// Pixels/second over the last samples of the drag.
-  Offset _estimateVelocity() {
-    if (_samples.length < 2) return Offset.zero;
-    final last = _samples.last;
-    final cutoff = last.$2 - const Duration(milliseconds: 120);
-    final first = _samples.firstWhere(
-      (s) => s.$2 >= cutoff,
-      orElse: () => _samples.first,
-    );
-    final seconds = (last.$2 - first.$2).inMicroseconds / 1e6;
-    if (seconds <= 0.008) return Offset.zero;
-    return (last.$1 - first.$1) / seconds;
+  /// 启动惯性：把抬手速度换算成「方向 + 起手速度」，交给 vsync 计时器逐帧采样。
+  ///
+  /// 每帧位移 = `s(t) − s(t_prev)`，其中 `s` 是 [FlingCurve] 的解析解。这样：
+  /// - 方向恒定（用与拖动同一套 `panBy`，松手不会"拐弯"）；
+  /// - 步长与帧率无关（90/120Hz 拿到同一条曲线）；
+  /// - 掉帧只让采样点变稀，不改变总位移与减速形状。
+  void _startFling(Offset velocity) {
+    _stopFling();
+    final speed = velocity.distance;
+    if (!_flingCurve.shouldStart(speed)) return;
+
+    _flingDir = velocity / speed; // 单位向量；speed 已过 shouldStart 保证 > 0
+    _flingV0 = _flingCurve.clampVelocity(speed);
+    _flingApplied = 0;
+    PerfMetrics.interacting = true; // 惯性滑行也算"拖动中"
+    _flingTicker ??= createTicker(_onFlingTick);
+    _flingTicker!.start();
   }
 
-  void _startFling(Offset velocity) {
-    _fling?.cancel();
-    var vx = velocity.dx;
-    var vy = velocity.dy;
-    if (math.sqrt(vx * vx + vy * vy) < _flingMinVelocity) return;
-    const tickMs = 16;
-    const decay = 0.94;
-    _fling = Timer.periodic(const Duration(milliseconds: tickMs), (timer) {
-      widget.controller.panBy(Offset(vx * tickMs / 1000, vy * tickMs / 1000));
-      vx *= decay;
-      vy *= decay;
-      if (math.sqrt(vx * vx + vy * vy) < 40) timer.cancel();
-    });
+  void _onFlingTick(Duration elapsed) {
+    final t = elapsed.inMicroseconds / 1e6;
+    final travelled = _flingCurve.distanceAt(_flingV0, t);
+    final step = travelled - _flingApplied;
+    _flingApplied = travelled;
+
+    if (step > 0) widget.controller.panBy(_flingDir * step);
+
+    if (_flingCurve.velocityAt(_flingV0, t) < _flingCurve.stopVelocity) {
+      _stopFling();
+    }
+  }
+
+  void _stopFling() {
+    final ticker = _flingTicker;
+    if (ticker != null && ticker.isActive) ticker.stop();
+    _flingApplied = 0;
+    PerfMetrics.interacting = false;
   }
 
   void _onPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
     final factor = math.pow(1.0015, -event.scrollDelta.dy).toDouble();
     if (!factor.isFinite || factor <= 0 || factor == 1.0) return;
-    _fling?.cancel();
+    _stopFling();
     final next =
         (widget.controller.zoom + math.log(factor) / math.ln2)
             .clamp(_minZoom, _maxZoom);
@@ -170,7 +194,6 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay> {
   Widget build(BuildContext context) {
     return Listener(
       onPointerDown: _onPointerDown,
-      onPointerMove: _onPointerMove,
       onPointerUp: _onPointerUp,
       onPointerCancel: _onPointerCancel,
       onPointerSignal: _onPointerSignal,
@@ -179,12 +202,18 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay> {
         // 纯指针拦截层，没有可读内容：保留手势，但不进语义树。
         excludeFromSemantics: true,
         onScaleStart: (details) {
-          _fling?.cancel();
+          _stopFling();
+          PerfMetrics.interacting = true; // 手指按下即进入交互态
+          _multiPointer = details.pointerCount >= 2;
           _lastScale = 1;
           _lastFocal = details.localFocalPoint;
         },
         onScaleUpdate: _onScaleUpdate,
-        onScaleEnd: (details) => _startFling(details.velocity.pixelsPerSecond),
+        // 惯性的唯一入口。
+        onScaleEnd: (details) {
+          if (_multiPointer) return; // 双指缩放收尾不甩惯性
+          _startFling(details.velocity.pixelsPerSecond);
+        },
         child: const SizedBox.expand(),
       ),
     );
@@ -195,6 +224,7 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay> {
     final focal = d.localFocalPoint;
     final delta = focal - (_lastFocal ?? focal);
     _lastFocal = focal;
+    if (d.pointerCount >= 2) _multiPointer = true;
 
     var center = controller.center;
     if (delta != Offset.zero) {

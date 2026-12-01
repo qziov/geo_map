@@ -37,6 +37,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:geo_map_core/geo_map_core.dart';
 
+import '../diagnostics/perf_metrics.dart' show PerfMetrics;
+import '../diagnostics/resource_ledger.dart';
 import '../globe/tile_source.dart';
 
 /// A decoded tile image plus its shader.
@@ -55,6 +57,9 @@ class TileImage {
 
   void dispose() {
     shader.dispose();
+    PerfMetrics.recordShaderDispose();
+    ResourceLedger.released(ResourceKind.imageShader, 'tile_engine.decode');
+    ResourceLedger.released(ResourceKind.image, 'tile_engine.decode');
     image.dispose();
   }
 }
@@ -318,13 +323,17 @@ class TileEngine extends ChangeNotifier {
   Future<void> _decode(String key, Uint8List bytes) async {
     try {
       final codec = await ui.instantiateImageCodec(bytes);
+      ResourceLedger.created(ResourceKind.codec, 'tile_engine.decode');
       final frame = await codec.getNextFrame();
       codec.dispose();
+      ResourceLedger.released(ResourceKind.codec, 'tile_engine.decode');
       if (_disposed) {
         frame.image.dispose();
+        ResourceLedger.released(ResourceKind.image, 'tile_engine.decode');
         return;
       }
       final image = frame.image;
+      ResourceLedger.created(ResourceKind.image, 'tile_engine.decode');
       final shader = ui.ImageShader(
         image,
         ui.TileMode.clamp,
@@ -332,6 +341,8 @@ class TileEngine extends ChangeNotifier {
         _identity(),
         filterQuality: ui.FilterQuality.low,
       );
+      PerfMetrics.recordShaderCreate();
+      ResourceLedger.created(ResourceKind.imageShader, 'tile_engine.decode');
       _images[key] = TileImage(
         image,
         shader,
@@ -664,6 +675,18 @@ class TileEngine extends ChangeNotifier {
   /// MapLibre's `fadeDuration` (default 300).
   static const int fadeDurationMs = 300;
 
+  /// 覆盖淡入时长（`null` = 用 [fadeDurationMs]）。
+  ///
+  /// 由 `TileLayer` 每帧按**相机速度**设置：快速拖动/自动旋转时置 0。
+  /// 原因很实际——300ms 的淡入意味着"新瓦片以半透明逐渐显影"，画面静止时是优点，
+  /// 但画面在动时，一圈正在淡入的瓦片连起来就是**拖影**（实测自动旋转调快后
+  /// 非常明显）。运动时直接不淡入，宁可"啪"一下出现，也不要糊成一片。
+  int? fadeDurationOverrideMs;
+
+  /// 生效的淡入时长。
+  int get effectiveFadeDurationMs =>
+      fadeDurationOverrideMs ?? fadeDurationMs;
+
   /// Linear self-fade opacity (0→1) for [image] at wall-clock [now].
   ///
   /// A `null` [TileImage.loadedAt] (e.g. a pre-cached image) is always 1. This
@@ -672,7 +695,7 @@ class TileEngine extends ChangeNotifier {
   /// `getSelfFadeValues`). The math lives in `geo_map_core` so it is
   /// unit-testable without `dart:ui`.
   double fadeOpacity(TileImage image, int now) =>
-      selfFadeOpacity(image.loadedAt, now, fadeDurationMs);
+      selfFadeOpacity(image.loadedAt, now, effectiveFadeDurationMs);
 
   /// Whether any cached tile is still inside its fade window at [now].
   ///
@@ -681,9 +704,11 @@ class TileEngine extends ChangeNotifier {
   /// alive while `hasRasterTransition`).
   bool hasFadingTiles([int? now]) {
     final t = now ?? DateTime.now().millisecondsSinceEpoch;
+    final fadeMs = effectiveFadeDurationMs;
+    if (fadeMs <= 0) return false;
     for (final img in _images.values) {
       final loadedAt = img.loadedAt;
-      if (loadedAt != null && t - loadedAt < fadeDurationMs) return true;
+      if (loadedAt != null && t - loadedAt < fadeMs) return true;
     }
     return false;
   }

@@ -22,11 +22,22 @@ import 'package:flutter/painting.dart';
 import 'package:geo_map_core/geo_map_core.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../diagnostics/perf_metrics.dart' show PerfMetrics;
+import '../diagnostics/resource_ledger.dart';
 import 'tile_engine.dart';
 
 /// Draws a frame of tile commands.
 abstract class TileGeometry {
-  const TileGeometry();
+  /// 本帧创建的 `ui.Vertices`，**帧末统一释放**。
+  ///
+  /// 这是 native 内存泄漏的经典形态：`canvas.drawVertices` 之后不 `dispose()`，
+  /// 这些 `SkVertices` 只能等 Dart 的 finalizer，而 native 内存对 Dart GC 不可见。
+  /// 设备实测（30fps 旋转、每帧约 67 块瓦片）堆增长约 450MB/s，最终被系统杀掉。
+  ///
+  /// 每条记录带上创建点，帧末释放时才能在账本里对账到具体位置。
+  final List<({ui.Vertices vertices, String site})> pendingDispose = [];
+
+  TileGeometry();
 
   /// Draw one tile command.
   void drawTile(
@@ -47,7 +58,7 @@ abstract class TileGeometry {
 
 /// Orthographic (3D globe) geometry.
 class SphericalGeometry extends TileGeometry {
-  const SphericalGeometry({
+  SphericalGeometry({
     required this.projector,
     required this.scheme,
     this.meshBuilder,
@@ -59,6 +70,21 @@ class SphericalGeometry extends TileGeometry {
   /// Shared mesh cache — the unit meshes are projection independent, so they
   /// survive panning and zoom changes.
   final TileMeshBuilder? meshBuilder;
+
+  /// Per-vertex-count scratch buffers for the per-frame projection.
+  ///
+  /// Before this, every tile allocated four typed arrays (plus a growable
+  /// `List<int>` inside `cullIndices`) **every frame**. At 67 tiles × 30fps
+  /// that is ~8k allocations/s; the Dart GC cannot see the native pressure and
+  /// the process eventually dies. `ui.Vertices.raw` copies the buffers into
+  /// native memory at construction, so one scratch set can be reused for all
+  /// tiles in the frame.
+  final Map<int, _ProjectScratch> _scratch = {};
+
+  _ProjectScratch _scratchFor(int count) => _scratch.putIfAbsent(
+        count,
+        () => _ProjectScratch(count),
+      );
 
   int _subdivFor(TileGrid grid, CameraState camera) {
     final tileScreenPx = 2 * math.pi * camera.radiusPx / grid.cols;
@@ -89,10 +115,15 @@ class SphericalGeometry extends TileGeometry {
             draw.geoKey.y,
             _subdivFor(grid, camera),
           );
+    final scratch = _scratchFor(mesh.vertexCount);
     final buffers = TileMeshBuilder.projectMesh(
       mesh,
       projector,
       camera,
+      positionBuffer: scratch.positions,
+      depthBuffer: scratch.depths,
+      uvBuffer: scratch.uvs,
+      indexBuffer: scratch.indices,
       uvOriginX: draw.u0,
       uvOriginY: draw.v0,
       uvSpan: draw.spanU,
@@ -102,16 +133,18 @@ class SphericalGeometry extends TileGeometry {
       ..isAntiAlias = true
       ..color = Color.fromRGBO(255, 255, 255, opacity.clamp(0.0, 1.0))
       ..shader = draw.image.shader;
-    canvas.drawVertices(
-      ui.Vertices.raw(
-        ui.VertexMode.triangles,
-        buffers.positions,
-        textureCoordinates: buffers.uvs,
-        indices: buffers.indices,
-      ),
-      BlendMode.srcOver,
-      paint,
+    // ⚠️ 必须自己 dispose：`SkVertices` 是 native 内存，Dart GC 看不见它。
+    // 推到帧末统一释放（这时帧已提交，提前放会有野指针风险）。
+    final vertices = ui.Vertices.raw(
+      ui.VertexMode.triangles,
+      buffers.positions,
+      textureCoordinates: buffers.uvs,
+      indices: buffers.indices,
     );
+    canvas.drawVertices(vertices, BlendMode.srcOver, paint);
+    PerfMetrics.recordVerticesCreate();
+    ResourceLedger.created(ResourceKind.vertices, 'tile_geometry.drawCap');
+    pendingDispose.add((vertices: vertices, site: 'tile_geometry.drawCap'));
   }
 
   /// Meridian subdivision of a cap strip — one step per degree. A single
@@ -135,7 +168,9 @@ class SphericalGeometry extends TileGeometry {
     // textures again.
     final lngSteps =
         (cap.spanLng / _capDegreesPerStep).ceil().clamp(1, 360).toInt();
-    final mesh = PolarCapBuilder.buildSpan(
+    // 缓存版：极冠网格每帧都会重建（wedge regime 下每列一条），
+    // 而网格只取决于 5 个参数，缓存后命中率接近 100%。
+    final mesh = PolarCapBuilder.buildSpanCached(
       startLng: cap.startLng,
       spanLng: cap.spanLng,
       north: cap.north,
@@ -147,19 +182,23 @@ class SphericalGeometry extends TileGeometry {
     final rows = mesh.rows;
     final count = mesh.vertexCount;
     final stride = cols + 1;
-    final positions = Float32List(count * 2);
-    final uvs = Float32List(count * 2);
-    final depths = Float32List(count);
+    final scratch = _scratchFor(count);
+    final positions = scratch.positions;
+    final uvs = scratch.uvs;
+    final depths = scratch.depths;
 
     final basis = cameraBasis(
         LatLng(camera.clampedLatitude, camera.center.longitude));
     final clip = projector.clipCircle(camera);
     final center = camera.size.center;
 
+    // Reuse one Vec3 for all cap vertices (see TileMeshBuilder.projectMesh).
+    final unit = Vec3(0, 0, 0);
+    final projected = MutableVec2(0, 0);
     for (var j = 0; j <= rows; j++) {
       for (var i = 0; i <= cols; i++) {
         final idx = j * stride + i;
-        final unit = Vec3(
+        unit.set(
           mesh.unit[idx * 3],
           mesh.unit[idx * 3 + 1],
           mesh.unit[idx * 3 + 2],
@@ -168,7 +207,7 @@ class SphericalGeometry extends TileGeometry {
         depths[idx] = depth;
 
         final p = depth > GeoEngineTuning.epsDepth
-            ? projector.projectUnit(unit, camera)
+            ? projector.projectUnit(unit, camera, basis: basis, out: projected)
             : null;
         if (p != null) {
           positions[idx * 2] = p.x;
@@ -199,28 +238,46 @@ class SphericalGeometry extends TileGeometry {
       }
     }
 
-    final indices = TileMeshBuilder.cullIndices(mesh.indices, depths);
+    final indices = TileMeshBuilder.cullIndices(
+      mesh.indices,
+      depths,
+      out: scratch.indices,
+    );
     if (indices.isEmpty) return;
     final paint = Paint()
       ..isAntiAlias = true
       ..color = Color.fromRGBO(255, 255, 255, opacity.clamp(0.0, 1.0))
       ..shader = cap.image.shader;
-    canvas.drawVertices(
-      ui.Vertices.raw(
-        ui.VertexMode.triangles,
-        positions,
-        textureCoordinates: uvs,
-        indices: indices,
-      ),
-      BlendMode.srcOver,
-      paint,
+    final vertices = ui.Vertices.raw(
+      ui.VertexMode.triangles,
+      positions,
+      textureCoordinates: uvs,
+      indices: indices,
     );
+    canvas.drawVertices(vertices, BlendMode.srcOver, paint);
+    PerfMetrics.recordVerticesCreate();
+    ResourceLedger.created(ResourceKind.vertices, 'tile_geometry.drawTile');
+    pendingDispose.add((vertices: vertices, site: 'tile_geometry.drawTile'));
   }
+}
+
+/// Reusable typed arrays for one mesh size. See [SphericalGeometry._scratch].
+class _ProjectScratch {
+  _ProjectScratch(int count)
+    : positions = Float32List(count * 2),
+      uvs = Float32List(count * 2),
+      depths = Float32List(count),
+      indices = Uint16List(count * 6);
+
+  final Float32List positions;
+  final Float32List uvs;
+  final Float32List depths;
+  final Uint16List indices;
 }
 
 /// Web Mercator (2D) geometry: world-pixel rectangles.
 class AffineGeometry extends TileGeometry {
-  const AffineGeometry({required this.scheme});
+  AffineGeometry({required this.scheme});
 
   final TileSchemeKind scheme;
 

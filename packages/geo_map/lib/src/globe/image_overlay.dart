@@ -14,6 +14,8 @@ import 'dart:ui' as ui;
 import 'package:latlong2/latlong.dart';
 
 import '../camera/projection_mode.dart' show isFlatProjection;
+import '../diagnostics/perf_metrics.dart' show PerfMetrics;
+import '../diagnostics/resource_ledger.dart';
 import '../vendor/flutter_map_camera/flutter_map_camera.dart'
     show LatLngBounds, MapCamera;
 
@@ -51,8 +53,24 @@ void paintImageOverlay(
   required double opacity,
   required bool mercatorSampling,
   required int subdivisions,
+  double brightnessMin = 0,
+  double brightnessMax = 1,
+  double contrast = 0,
+  double saturation = 0,
+  // `ui.Vertices` / `ui.ImageShader` 都是 native 资源，Dart GC 看不见。
+  // 调用方如果处在一帧的绘制阶段，应传这两个回调把它们推到帧末统一释放
+  // （帧提交之前 dispose 有野指针风险）。不传则立即释放——至少不漏。
+  void Function(ui.Vertices)? deferVertices,
+  void Function(ui.ImageShader)? deferShader,
 }) {
   if (size.isEmpty) return;
+
+  final colorFilter = _rasterColorFilter(
+    brightnessMin: brightnessMin,
+    brightnessMax: brightnessMax,
+    contrast: contrast,
+    saturation: saturation,
+  );
 
   final flat = isFlatProjection(camera.projectionDelegate);
   final lat0 = camera.center.latitude * math.pi / 180;
@@ -83,6 +101,7 @@ void paintImageOverlay(
       dst,
       ui.Paint()
         ..filterQuality = ui.FilterQuality.medium
+        ..colorFilter = colorFilter
         ..color = ui.Color.fromRGBO(255, 255, 255, opacity),
     );
     return;
@@ -159,26 +178,53 @@ void paintImageOverlay(
     textureCoordinates: uvs,
     indices: indices,
   );
+  PerfMetrics.recordVerticesCreate();
+  ResourceLedger.created(ResourceKind.vertices, 'image_overlay.paint');
 
+  final shader = ui.ImageShader(
+    image,
+    ui.TileMode.clamp,
+    ui.TileMode.clamp,
+    _identity(),
+    filterQuality: ui.FilterQuality.medium,
+  );
+  PerfMetrics.recordShaderCreate();
+  ResourceLedger.created(ResourceKind.imageShader, 'image_overlay.paint');
   final paint = ui.Paint()
     ..isAntiAlias = true
     ..color = ui.Color.fromRGBO(255, 255, 255, opacity)
-    ..shader = ui.ImageShader(
-      image,
-      ui.TileMode.clamp,
-      ui.TileMode.clamp,
-      _identity(),
-      filterQuality: ui.FilterQuality.medium,
-    );
+    ..colorFilter = colorFilter
+    ..shader = shader;
 
   canvas.save();
-  canvas.clipPath(
-    ui.Path()..addOval(ui.Rect.fromCircle(center: center, radius: radius)),
+  // `ui.Path` 没有 dispose()：native 内存只能等 GC finalizer。
+  // 只建一个 Path，既用于裁剪也用于账本观测（不要重复分配）。
+  final clipPath = ui.Path()
+    ..addOval(ui.Rect.fromCircle(center: center, radius: radius));
+  ResourceLedger.created(
+    ResourceKind.path,
+    'image_overlay.clipCircle',
+    clipPath,
   );
+  canvas.clipPath(clipPath);
   canvas.drawVertices(vertices, ui.BlendMode.srcOver, paint);
   canvas.restore();
 
-  vertices.dispose();
+  if (deferVertices != null) {
+    deferVertices(vertices);
+  } else {
+    vertices.dispose();
+    PerfMetrics.recordVerticesDispose();
+    ResourceLedger.released(ResourceKind.vertices, 'image_overlay.paint');
+  }
+  // shader 持有图片快照（native），同样必须显式释放——这一处以前每帧漏一个。
+  if (deferShader != null) {
+    deferShader(shader);
+  } else {
+    shader.dispose();
+    PerfMetrics.recordShaderDispose();
+    ResourceLedger.released(ResourceKind.imageShader, 'image_overlay.paint');
+  }
 }
 
 (double, double, double) _view(
@@ -253,4 +299,60 @@ double _mercY(double latDeg) {
 double _inverseMercY(double mercY) {
   final latRad = 2 * math.atan(math.exp(mercY)) - math.pi / 2;
   return latRad * 180 / math.pi;
+}
+
+/// 把 raster 的亮度 / 对比度 / 饱和度合成一个 4×5 颜色矩阵。
+///
+/// 与 MapLibre 的顺序一致：先亮度重映射，再对比度，最后饱和度。
+/// 三步都是线性变换，因此可以合并成一个 [ui.ColorFilter.matrix]：
+/// `out = Msat * ((color * (max-min) + min) * (1+contrast) - 0.5*contrast)`。
+/// 返回 null 表示全部为默认值，调用方无需设置 colorFilter。
+ui.ColorFilter? _rasterColorFilter({
+  required double brightnessMin,
+  required double brightnessMax,
+  required double contrast,
+  required double saturation,
+}) {
+  if (brightnessMin == 0 &&
+      brightnessMax == 1 &&
+      contrast == 0 &&
+      saturation == 0) {
+    return null;
+  }
+
+  final bMin = brightnessMin.clamp(0.0, 1.0);
+  final bMax = brightnessMax.clamp(0.0, 1.0);
+  final c = contrast.clamp(-1.0, 1.0);
+  final sat = 1 + saturation.clamp(-1.0, 1.0);
+
+  // 亮度 × 对比度：color * scale + offset（color 归一化到 0..1）。
+  final scale = (bMax - bMin) * (1 + c);
+  final offset = bMin * (1 + c) - 0.5 * c;
+
+  const lr = 0.2126;
+  const lg = 0.7152;
+  const lb = 0.0722;
+  final invSat = 1 - sat;
+  // 饱和度矩阵（每行和为 1），先作用在亮度/对比度之后。
+  final sr = <double>[lr * invSat + sat, lg * invSat, lb * invSat];
+  final sg = <double>[lr * invSat, lg * invSat + sat, lb * invSat];
+  final sb = <double>[lr * invSat, lg * invSat, lb * invSat + sat];
+
+  List<double> row(List<double> m) => <double>[
+        scale * m[0],
+        scale * m[1],
+        scale * m[2],
+        0,
+        // 颜色矩阵的平移列是未归一化的 0..255。
+        255 * offset,
+      ];
+
+  // `ui.ColorFilter` 没有 dispose()：native 内存只能等 GC finalizer。
+  ResourceLedger.created(ResourceKind.colorFilter, 'image_overlay.colorFilter');
+  return ui.ColorFilter.matrix(<double>[
+    ...row(sr),
+    ...row(sg),
+    ...row(sb),
+    0, 0, 0, 1, 0,
+  ]);
 }

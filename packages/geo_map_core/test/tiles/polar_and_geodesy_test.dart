@@ -479,4 +479,81 @@ PolarCapSpan? _bruteForceSpan(
   final span = math.max(360 - widestGap, 360 / lngSamples);
   if (span >= 360 - 360 / lngSamples) return const PolarCapSpan(-180, 360);
   return PolarCapSpan(start, span);
+
+  group('PolarCapBuilder.buildSpanCached', () {
+    test('same parameters return the identical mesh instance', () {
+      PolarCapBuilder.clearMeshCache();
+      final a = PolarCapBuilder.buildSpanCached(
+        startLng: 10,
+        spanLng: 40,
+        north: true,
+        lngSteps: 8,
+        latSteps: 4,
+      );
+      final b = PolarCapBuilder.buildSpanCached(
+        startLng: 10,
+        spanLng: 40,
+        north: true,
+        lngSteps: 8,
+        latSteps: 4,
+      );
+      expect(identical(a, b), isTrue);
+    });
+
+    test('different parameters produce different meshes', () {
+      PolarCapBuilder.clearMeshCache();
+      final a = PolarCapBuilder.buildSpanCached(
+        startLng: 10,
+        spanLng: 40,
+        north: true,
+        lngSteps: 8,
+        latSteps: 4,
+      );
+      final b = PolarCapBuilder.buildSpanCached(
+        startLng: 10,
+        spanLng: 40,
+        north: false,
+        lngSteps: 8,
+        latSteps: 4,
+      );
+      expect(identical(a, b), isFalse);
+    });
+
+    test('cached mesh matches the freshly built one', () {
+      PolarCapBuilder.clearMeshCache();
+      final cached = PolarCapBuilder.buildSpanCached(
+        startLng: 10,
+        spanLng: 40,
+        north: true,
+        lngSteps: 8,
+        latSteps: 4,
+      );
+      final fresh = PolarCapBuilder.buildSpan(
+        startLng: 10,
+        spanLng: 40,
+        north: true,
+        lngSteps: 8,
+        latSteps: 4,
+      );
+      expect(cached.vertexCount, fresh.vertexCount);
+      for (var i = 0; i < cached.unit.length; i++) {
+        expect(cached.unit[i], closeTo(fresh.unit[i], 1e-9));
+      }
+      expect(cached.indices.length, fresh.indices.length);
+    });
+
+    test('cache is bounded', () {
+      PolarCapBuilder.clearMeshCache();
+      for (var i = 0; i < 500; i++) {
+        PolarCapBuilder.buildSpanCached(
+          startLng: i.toDouble(),
+          spanLng: 40,
+          north: true,
+          lngSteps: 8,
+          latSteps: 4,
+        );
+      }
+      expect(PolarCapBuilder.meshCacheSize, lessThanOrEqualTo(128));
+    });
+  });
 }

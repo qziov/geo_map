@@ -39,16 +39,22 @@ class OrthographicProjector extends GeoProjector {
   }
 
   @override
-  Vec2? projectUnit(Vec3 unit, CameraState camera) {
-    final basis = cameraBasis(
-        LatLng(camera.clampedLatitude, camera.center.longitude));
-    final z = unit.dot(basis.forward);
+  Vec2? projectUnit(
+    Vec3 unit,
+    CameraState camera, {
+    ({Vec3 east, Vec3 north, Vec3 forward})? basis,
+    Vec2? out,
+  }) {
+    final b = basis ??
+        cameraBasis(
+          LatLng(camera.clampedLatitude, camera.center.longitude),
+        );
+    final z = unit.dot(b.forward);
     if (z <= GeoEngineTuning.epsDepth) return null;
     final r = camera.radiusPx;
-    return Vec2(
-      camera.size.width / 2 + unit.dot(basis.east) * r,
-      camera.size.height / 2 - unit.dot(basis.north) * r,
-    );
+    final x = camera.size.width / 2 + unit.dot(b.east) * r;
+    final y = camera.size.height / 2 - unit.dot(b.north) * r;
+    return out is MutableVec2 ? out.set(x, y) : Vec2(x, y);
   }
 
   @override

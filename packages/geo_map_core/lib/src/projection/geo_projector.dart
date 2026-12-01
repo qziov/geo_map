@@ -27,7 +27,15 @@ abstract class GeoProjector {
 
   /// Same as [project] but takes a unit-sphere vector (mesh vertices avoid
   /// repeated lat/lng → xyz conversions).
-  Vec2? projectUnit(Vec3 unit, CameraState camera);
+  ///
+  /// [basis] is the camera basis computed once per frame by the mesh builder.
+  /// Passing it avoids recomputing trig + 3 Vec3 allocations **per vertex**.
+  Vec2? projectUnit(
+    Vec3 unit,
+    CameraState camera, {
+    ({Vec3 east, Vec3 north, Vec3 forward})? basis,
+    Vec2? out,
+  });
 
   /// Inverse of [project]. Returns `null` when the screen point misses the globe.
   LatLng? unproject(Vec2 screen, CameraState camera);

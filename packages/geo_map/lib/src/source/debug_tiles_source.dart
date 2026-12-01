@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import '../diagnostics/geo_diagnostics.dart';
+import '../diagnostics/resource_ledger.dart';
 import '../platform/http_get.dart';
 import '../globe/tile_source.dart' show GlobeRasterSource, TileFetchResult;
 import 'package:geo_map_core/geo_map_core.dart'
@@ -95,8 +96,11 @@ class DebugTilesSource implements GlobeRasterSource {
     }
     try {
       final codec = await ui.instantiateImageCodec(bytes);
+      ResourceLedger.created(ResourceKind.codec, 'debug.numberSheet');
       final frame = await codec.getNextFrame();
       codec.dispose();
+      ResourceLedger.released(ResourceKind.codec, 'debug.numberSheet');
+      ResourceLedger.created(ResourceKind.image, 'debug.numberSheet');
       return _sheets[z] = frame.image;
     } catch (e) {
       debugPrint('[geo_map:debug] number sheet $z decode failed: $e');
@@ -116,11 +120,15 @@ class DebugTilesSource implements GlobeRasterSource {
       Paint(),
     );
     final picture = recorder.endRecording();
+    ResourceLedger.created(ResourceKind.picture, 'debug.cropPng');
     final image = await picture.toImage(
         size.width.round(), size.height.round());
+    ResourceLedger.created(ResourceKind.image, 'debug.cropPng');
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
+    ResourceLedger.released(ResourceKind.image, 'debug.cropPng');
     picture.dispose();
+    ResourceLedger.released(ResourceKind.picture, 'debug.cropPng');
     return data?.buffer.asUint8List();
   }
 
@@ -173,10 +181,14 @@ class DebugTilesSource implements GlobeRasterSource {
     canvas.drawParagraph(para('x$x', 34), const Offset(0, 118));
     canvas.drawParagraph(para('y$y', 34), const Offset(0, 162));
     final picture = recorder.endRecording();
+    ResourceLedger.created(ResourceKind.picture, 'debug.labeledPng');
     final image = await picture.toImage(256, 256);
+    ResourceLedger.created(ResourceKind.image, 'debug.labeledPng');
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
+    ResourceLedger.released(ResourceKind.image, 'debug.labeledPng');
     picture.dispose();
+    ResourceLedger.released(ResourceKind.picture, 'debug.labeledPng');
     return data?.buffer.asUint8List();
   }
 
@@ -184,6 +196,7 @@ class DebugTilesSource implements GlobeRasterSource {
   void dispose() {
     for (final sheet in _sheets.values) {
       sheet.dispose();
+      ResourceLedger.released(ResourceKind.image, 'debug.numberSheet');
     }
     _sheets.clear();
   }

@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:latlong2/latlong.dart';
 
 import '../camera/camera_state.dart';
+import '../math/geo_geometry.dart';
 import '../math/geodesy.dart';
 import '../projection/geo_projector.dart';
 import '../tuning/geo_engine_tuning.dart';
@@ -93,6 +94,8 @@ class TileMeshBuilder {
     CameraState camera, {
     Float32List? positionBuffer,
     Float32List? depthBuffer,
+    Float32List? uvBuffer,
+    Uint16List? indexBuffer,
     double uvOriginX = 0,
     double uvOriginY = 0,
     double uvSpan = GeoEngineTuning.tileSizeD,
@@ -103,6 +106,8 @@ class TileMeshBuilder {
         camera,
         positionBuffer: positionBuffer,
         depthBuffer: depthBuffer,
+        uvBuffer: uvBuffer,
+        indexBuffer: indexBuffer,
         uvOriginX: uvOriginX,
         uvOriginY: uvOriginY,
         uvSpan: uvSpan,
@@ -115,6 +120,8 @@ class TileMeshBuilder {
     CameraState camera, {
     Float32List? positionBuffer,
     Float32List? depthBuffer,
+    Float32List? uvBuffer,
+    Uint16List? indexBuffer,
     double uvOriginX = 0,
     double uvOriginY = 0,
     double uvSpan = GeoEngineTuning.tileSizeD,
@@ -133,8 +140,13 @@ class TileMeshBuilder {
         LatLng(camera.clampedLatitude, camera.center.longitude));
     final clip = projector.clipCircle(camera);
 
+    // One Vec3 for the whole loop: the old code allocated 169 Vec3 per tile
+    // per frame (~340k/s at 67 tiles × 30fps), plus a fresh cameraBasis inside
+    // OrthographicProjector.projectUnit for every single vertex.
+    final unit = Vec3(0, 0, 0);
+    final projected = MutableVec2(0, 0);
     for (var i = 0; i < count; i++) {
-      final unit = Vec3(
+      unit.set(
         mesh.unit[i * 3],
         mesh.unit[i * 3 + 1],
         mesh.unit[i * 3 + 2],
@@ -143,7 +155,7 @@ class TileMeshBuilder {
       depths[i] = depth;
 
       final p = depth > GeoEngineTuning.epsDepth
-          ? projector.projectUnit(unit, camera)
+          ? projector.projectUnit(unit, camera, basis: basis, out: projected)
           : null;
       if (p != null) {
         positions[i * 2] = p.x;
@@ -172,9 +184,13 @@ class TileMeshBuilder {
     final fullBand = uvOriginX == 0 &&
         uvOriginY == 0 &&
         uvSpan == GeoEngineTuning.tileSizeD;
-    Float32List outUv = mesh.uv;
-    if (!fullBand) {
-      outUv = Float32List(count * 2);
+    Float32List outUv;
+    if (fullBand) {
+      outUv = mesh.uv;
+    } else {
+      outUv = uvBuffer != null && uvBuffer.length >= count * 2
+          ? uvBuffer
+          : Float32List(count * 2);
       // The mesh UVs run over `[0, tileSize]`; scale them into the parent's
       // pixel space.
       final k = uvSpan / GeoEngineTuning.tileSizeD;
@@ -185,12 +201,28 @@ class TileMeshBuilder {
     }
 
     return MeshBuffers(
-        positions, outUv, depths, cullIndices(mesh.indices, depths));
+      positions,
+      outUv,
+      depths,
+      cullIndices(mesh.indices, depths, out: indexBuffer),
+    );
   }
 
   /// Drop triangles whose three corners are all behind the horizon.
-  static Uint16List cullIndices(Uint16List source, Float32List depths) {
-    final out = <int>[];
+  ///
+  /// [out] lets the caller reuse a buffer across frames. `ui.Vertices.raw`
+  /// copies indices into native memory at construction, so overwriting the
+  /// scratch buffer on the next tile is safe. Without [out] the old allocating
+  /// path is preserved for standalone callers / tests.
+  static Uint16List cullIndices(
+    Uint16List source,
+    Float32List depths, {
+    Uint16List? out,
+  }) {
+    final result = out != null && out.length >= source.length
+        ? out
+        : Uint16List(source.length);
+    var n = 0;
     for (var i = 0; i + 2 < source.length; i += 3) {
       final a = source[i], b = source[i + 1], c = source[i + 2];
       if (depths[a] <= GeoEngineTuning.epsDepth &&
@@ -198,9 +230,12 @@ class TileMeshBuilder {
           depths[c] <= GeoEngineTuning.epsDepth) {
         continue;
       }
-      out.addAll([a, b, c]);
+      result[n++] = a;
+      result[n++] = b;
+      result[n++] = c;
     }
-    return Uint16List.fromList(out);
+    if (n == result.length) return result;
+    return Uint16List.sublistView(result, 0, n);
   }
 
   static Uint16List _gridIndices(int n) {

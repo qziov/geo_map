@@ -17,14 +17,17 @@
 library;
 
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:latlong2/latlong.dart';
 
 import '../camera/camera_state.dart';
 import '../math/geo_geometry.dart';
+import '../math/geodesy.dart' show Vec3;
 import '../projection/geo_projector.dart';
 import 'mvt.dart';
 import 'mvt_clip.dart';
+import 'mvt_simplify.dart';
 import 'mvt_subdivide.dart';
 
 /// A fill-ready polygon: `rings.first` is the outer ring, the rest are holes.
@@ -44,9 +47,20 @@ class MvtFillPolygon {
 
 /// A stroke-ready polyline.
 class MvtPolyline {
-  const MvtPolyline(this.points, {this.properties = const {}});
+  const MvtPolyline(this.points, {this.properties = const {}, this.unitXYZ});
 
   final List<Vec2> points;
+
+  /// 预计算的单位球面坐标，`[x0,y0,z0, x1,y1,z1, ...]`，与 [points] 等长。
+  ///
+  /// 球面投影每帧都要把瓦片坐标反算成经纬度（`atan/exp`）再转球面
+  /// （`sin/cos`）；这些量与相机无关，所以在解码 isolate 里算一次。
+  /// 渲染时只做三次点积，省掉每点两组三角函数。
+  ///
+  /// 平铺（Mercator）模式用 affine 映射，用不上这份数据；但解码时不知道
+  /// 投影模式，统一预计算，代价是每点 12 字节。`null` = 未预计算（旧数据
+  /// 或调用方没传瓦片坐标），渲染时回退到逐点反算。
+  final Float32List? unitXYZ;
 
   /// The source feature's properties, for data-driven paint evaluation.
   final Map<String, Object?> properties;
@@ -67,23 +81,52 @@ List<Vec2> normalizeMvtRing(List<Vec2> ring, double extent) {
 ///
 /// [granularity] pre-splits the rings on a tile-space grid for the globe
 /// projector (see `subdivideTilePolyline`); 1 leaves the geometry untouched.
-List<MvtFillPolygon> buildMvtFillBucket(MvtLayer layer, {int granularity = 1}) {
+/// [simplifyTolerance] 与 [minArea] 是 LOD 的两个旋钮（单位都是 tile 空间的
+/// `[0,1]`，见 `mvt_simplify.dart`）：
+///
+/// * [simplifyTolerance] —— Douglas-Peucker 容差，去掉亚像素级的拐点；
+/// * [minArea] —— 外环面积小于它的多边形**整块丢弃**。
+///
+/// 设备实测（z3 的世界国界）：`land` 层一个瓦片 1754 个多边形里有 1712 个
+/// 面积 < 1.5px²（97%），`countries` 层 490 里有 377 个（77%）。这些碎屑每个
+/// 都要走一遍颜色求解 + 投影 + 三角化，丢弃它们比抽稀顶点收益大得多——所以
+/// [minArea] 才是 P3 的主力，抽稀只是顺手。
+List<MvtFillPolygon> buildMvtFillBucket(
+  MvtLayer layer, {
+  int granularity = 1,
+  double simplifyTolerance = 0,
+  double minArea = 0,
+}) {
   final extent = layer.extent.toDouble();
   final out = <MvtFillPolygon>[];
   for (final feature in layer.features) {
     for (final polygon in classifyMvtPolygonRings(feature.geometry)) {
       final normalized = _normalizeWinding(polygon);
-      out.add(MvtFillPolygon(
-        [
-          for (final ring in normalized)
-            subdivideTilePolyline(
-              normalizeMvtRing(ring, extent),
-              granularity: granularity,
-              closed: true,
-            ),
-        ],
-        properties: feature.properties,
-      ));
+      final rings = <List<Vec2>>[];
+      var skip = false;
+      for (var i = 0; i < normalized.length; i++) {
+        // 抽稀放在细分**之后**：细分是为了让长边贴合球面，DP 只会去掉那些
+        // 偏离小于容差的点，不会把该有的曲率抹平。
+        var ring = subdivideTilePolyline(
+          normalizeMvtRing(normalized[i], extent),
+          granularity: granularity,
+          closed: true,
+        );
+        if (simplifyTolerance > 0) {
+          ring = simplifyRing(ring, simplifyTolerance);
+        }
+        if (i == 0) {
+          if (ring.length < 3 || ringIsTiny(ring, minArea)) {
+            skip = true;
+            break;
+          }
+        } else if (ring.length < 3) {
+          continue; // 退化的洞直接丢掉，不影响外环填充
+        }
+        rings.add(ring);
+      }
+      if (skip || rings.isEmpty) continue;
+      out.add(MvtFillPolygon(rings, properties: feature.properties));
     }
   }
   return out;
@@ -93,7 +136,16 @@ List<MvtFillPolygon> buildMvtFillBucket(MvtLayer layer, {int granularity = 1}) {
 ///
 /// [granularity] pre-splits each run on a tile-space grid for the globe
 /// projector (see `subdivideTilePolyline`); 1 leaves the geometry untouched.
-List<MvtPolyline> buildMvtLineBucket(MvtLayer layer, {int granularity = 1}) {
+/// [minLength] 会丢弃总长小于它的折线（同样是 LOD 的一部分）。
+List<MvtPolyline> buildMvtLineBucket(
+  MvtLayer layer, {
+  int granularity = 1,
+  double simplifyTolerance = 0,
+  double minLength = 0,
+  int? tileZ,
+  int? tileX,
+  int? tileY,
+}) {
   final extent = layer.extent.toDouble();
   final out = <MvtPolyline>[];
   for (final feature in layer.features) {
@@ -108,15 +160,45 @@ List<MvtPolyline> buildMvtLineBucket(MvtLayer layer, {int granularity = 1}) {
         extent,
         dropTileEdges: dropTileEdges,
       )) {
+        var points = subdivideTilePolyline(
+          normalizeMvtRing(run, extent),
+          granularity: granularity,
+        );
+        if (simplifyTolerance > 0) {
+          points = simplifyPolyline(points, simplifyTolerance);
+        }
+        if (points.length < 2) continue;
+        if (minLength > 0 && polylineLength(points) < minLength) continue;
         out.add(MvtPolyline(
-          subdivideTilePolyline(
-            normalizeMvtRing(run, extent),
-            granularity: granularity,
-          ),
+          points,
           properties: feature.properties,
+          unitXYZ: _unitXYZ(points, tileZ, tileX, tileY),
         ));
       }
     }
+  }
+  return out;
+}
+
+/// 把一个瓦片内的折线点预算成单位球坐标；缺瓦片坐标时返回 `null`。
+///
+/// 必须在 `subdivide` / `simplify` **之后**调用：那两步会改点数，提前算会
+/// 与最终 `points` 错位。`extent: 1` 与渲染侧 `_latLng` 的调用完全一致。
+Float32List? _unitXYZ(List<Vec2> points, int? z, int? x, int? y) {
+  if (z == null || x == null || y == null) return null;
+  final out = Float32List(points.length * 3);
+  for (var i = 0; i < points.length; i++) {
+    final geo = mvtTilePointToLatLng(
+      points[i],
+      z: z,
+      tileX: x,
+      tileY: y,
+      extent: 1,
+    );
+    final unit = Vec3.of(geo);
+    out[i * 3] = unit.x;
+    out[i * 3 + 1] = unit.y;
+    out[i * 3 + 2] = unit.z;
   }
   return out;
 }

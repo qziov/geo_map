@@ -30,11 +30,16 @@
 /// whole texture over it.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:geo_map_core/geo_map_core.dart';
+import 'package:latlong2/latlong.dart' show LatLng;
 
 import '../diagnostics/geo_diagnostics.dart';
+import '../diagnostics/perf_metrics.dart' show PerfMetrics;
+import '../diagnostics/resource_ledger.dart';
 import '../globe/tile_source.dart';
 import '../vendor/flutter_map_camera/flutter_map_camera.dart';
 import 'tile_engine.dart';
@@ -103,6 +108,10 @@ class _TileLayerState extends State<TileLayer>
 
   /// Whether the fade ticker is currently running.
   bool _fadeActive = false;
+
+  /// 上一帧的相机，用来判断"移动得有多快"。
+  LatLng? _lastCenter;
+  double? _lastZoom;
 
   @override
   void initState() {
@@ -208,6 +217,7 @@ class _TileLayerState extends State<TileLayer>
   Widget build(BuildContext context) {
     final camera = MapCamera.of(context);
     final engine = _engine;
+    _updateFadeForMotion(camera);
     return RepaintBoundary(
       child: ListenableBuilder(
         listenable: engine,
@@ -226,6 +236,28 @@ class _TileLayerState extends State<TileLayer>
         ),
       ),
     );
+  }
+
+  /// 运动感知的淡入：每帧按相机位移判断，快就关掉淡入。
+  ///
+  /// 位移用经纬度差 × 当前每度像素数近似（球面/平面都够用，只为判断数量级）。
+  /// 阈值 4px/帧：更慢的移动看不出拖影，保留淡入更柔和。
+  void _updateFadeForMotion(MapCamera camera) {
+    final last = _lastCenter;
+    final lastZoom = _lastZoom;
+    _lastCenter = camera.center;
+    _lastZoom = camera.zoom;
+
+    if (last == null || lastZoom == null) {
+      _engine.fadeDurationOverrideMs = null;
+      return;
+    }
+    final pxPerDeg = math.pow(2, camera.zoom).toDouble() * 256 / 360;
+    final dxDeg = (camera.center.longitude - last.longitude).abs();
+    final dyDeg = (camera.center.latitude - last.latitude).abs();
+    final zoomPx = (camera.zoom - lastZoom).abs() * 256;
+    final moved = (dxDeg + dyDeg) * pxPerDeg + zoomPx;
+    _engine.fadeDurationOverrideMs = moved > 4 ? 0 : null;
   }
 }
 
@@ -260,6 +292,18 @@ class _TilePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    // 栅格层每帧的 Dart 侧成本：每个可见瓦片 `projectMesh` + 建 `Vertices` /
+    // `ImageShader`。这块以前**没有计时**，报表里只有 MVT 的 `paint`——于是
+    // 「静止 FPS 37 但 paint 只有 1 次/秒」这种矛盾就无从解释。
+    final sw = PerfMetrics.start();
+    try {
+      _paintTiles(canvas, size);
+    } finally {
+      PerfMetrics.recordMesh(sw);
+    }
+  }
+
+  void _paintTiles(Canvas canvas, Size size) {
     final source = engine.source;
     final scheme = source.scheme;
 
@@ -333,15 +377,21 @@ class _TilePainter extends CustomPainter {
       // The globe is a disc: everything outside the silhouette is off-map.
       final clip = projector.clipCircle(state);
       if (clip != null) {
-        canvas.clipPath(
-          Path()
-            ..addOval(
-              Rect.fromCircle(
-                center: Offset(clip.center.x, clip.center.y),
-                radius: clip.radius,
-              ),
+        // `ui.Path` 没有 dispose()：native 内存只能等 GC finalizer。
+        // 这里只建一个 Path，既用于裁剪也用于账本观测（不要重复分配）。
+        final clipPath = Path()
+          ..addOval(
+            Rect.fromCircle(
+              center: Offset(clip.center.x, clip.center.y),
+              radius: clip.radius,
             ),
+          );
+        ResourceLedger.created(
+          ResourceKind.path,
+          'tile_layer.clipCircle',
+          clipPath,
         );
+        canvas.clipPath(clipPath);
       }
     } else {
       canvas.clipRect(Offset.zero & size);
@@ -456,6 +506,20 @@ class _TilePainter extends CustomPainter {
     }
 
     canvas.restore();
+
+    // 本帧创建的 `Vertices` 到此才释放：帧已提交，引擎已经把它们拷进自己的
+    // 显示列表，这时 dispose 既安全又不会拖到 Dart GC（native 内存 GC 看不见）。
+    if (geometry.pendingDispose.isNotEmpty) {
+      final pending = List.of(geometry.pendingDispose);
+      geometry.pendingDispose.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final entry in pending) {
+          entry.vertices.dispose();
+          PerfMetrics.recordVerticesDispose();
+          ResourceLedger.released(ResourceKind.vertices, entry.site);
+        }
+      });
+    }
 
     // ── Frame bookkeeping ───────────────────────────────────────────────────
     engine.commitFrame(frameDraws);

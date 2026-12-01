@@ -5,6 +5,7 @@
 /// backend, so both modes share one tile cache.
 library;
 
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/widgets.dart';
 
 import 'package:latlong2/latlong.dart';
@@ -15,7 +16,9 @@ import '../engine/tile_layer.dart';
 import '../globe/tile_source.dart';
 import '../gesture/globe_gesture_overlay.dart';
 import '../vendor/flutter_map_camera/flutter_map_camera.dart';
+import '../diagnostics/perf_probe.dart';
 import 'fps_overlay.dart';
+import 'perf_overlay.dart';
 
 class GeoMapOptions {
   const GeoMapOptions({
@@ -26,6 +29,11 @@ class GeoMapOptions {
     this.useGlobe = true,
     this.background = const Color(0xFF000000),
     this.showFps = false,
+    this.showPerfReport = false,
+    this.fpsAlignment = Alignment.bottomLeft,
+    this.fpsPadding = const EdgeInsets.only(left: 110, bottom: 16),
+    this.autoRotate = false,
+    this.autoRotateSpeed = 6,
   });
 
   final LatLng initialCenter;
@@ -39,11 +47,37 @@ class GeoMapOptions {
 
   final Color background;
 
+  /// 初始化后是否自动旋转（**仅球体模式**；平面模式会忽略）。
+  ///
+  /// 运行时用 `GeoMapController.startAutoRotate()` / `stopAutoRotate()` /
+  /// `setAutoRotateSpeed()` 控制，这里只是初始值。
+  final bool autoRotate;
+
+  /// 自动旋转速度（度/秒，正值向东）。6 ≈ 一分钟一圈。
+  final double autoRotateSpeed;
+
   /// 是否在地图组件内显示实时帧率叠加层（调试 / 性能分析用）。
   ///
   /// 默认 false：叠加层不挂载，零开销。开启后由 [FpsOverlay] 用 Ticker 持续
   /// 心跳测帧，关闭时（或被移除时）Ticker 停止，不再产生额外帧。
   final bool showFps;
+
+  /// FPS 叠加层在地图内的对齐位置（仅在 [showFps] 为 true 时生效）。
+  ///
+  /// 默认左下角：与 app 的缩放条/归属条错开。若宿主在底部铺了自己的面板
+  /// （如示例的配置面板），务必改成 [Alignment.topRight] 之类，否则读数会被
+  /// 面板挡住，看起来像「开了但没显示」。
+  final AlignmentGeometry fpsAlignment;
+
+  /// FPS 叠加层距对齐边的内边距（配合 [fpsAlignment] 避开其它悬浮 UI）。
+  final EdgeInsetsGeometry fpsPadding;
+
+  /// 是否显示**性能报表**（比 [showFps] 详细：单帧 build/raster、MVT 绘制、
+  /// 瓦片 fetch/decode 耗时、jank 计数、瓦片就绪度）。
+  ///
+  /// 与 [showFps] 互斥——报表本身已含 FPS，两个都开只会叠两张表、并跑两个
+  /// Ticker。位置复用 [fpsAlignment] / [fpsPadding]。
+  final bool showPerfReport;
 }
 
 /// `GeoMap` — the host widget. Children stack on top of the raster layer.
@@ -67,8 +101,16 @@ class GeoMap extends StatefulWidget {
   State<GeoMap> createState() => _GeoMapState();
 }
 
-class _GeoMapState extends State<GeoMap> {
+class _GeoMapState extends State<GeoMap>
+    with SingleTickerProviderStateMixin {
   GeoMapController? _internal;
+
+  /// 自动旋转的帧驱动。
+  ///
+  /// 旋转必须**逐帧**推进（按 `dt` 算角度，而不是按帧数），所以用 Ticker；
+  /// 控制器本身没有 vsync。Ticker 只在开启时运行，静止时不会白占帧。
+  late final Ticker _rotateTicker;
+  Duration? _lastRotateTick;
   bool _viewportScheduled = false;
   late bool _globe = widget.options.useGlobe;
 
@@ -94,6 +136,34 @@ class _GeoMapState extends State<GeoMap> {
   void initState() {
     super.initState();
     _engine = TileEngine(source: widget.source);
+    _rotateTicker = createTicker(_onRotateTick);
+    _controller.addListener(_syncRotateTicker);
+    if (widget.options.autoRotate) {
+      _controller.startAutoRotate(speed: widget.options.autoRotateSpeed);
+    }
+  }
+
+  /// 控制器的"是否自动旋转"变了 → 启停 Ticker。每帧都会收到通知，但只有状态
+  /// 真的翻转时才动 Ticker（`isActive` 判断），所以开销是一次布尔比较。
+  void _syncRotateTicker() {
+    if (_controller.isAutoRotating) {
+      if (!_rotateTicker.isActive) {
+        _lastRotateTick = null;
+        _rotateTicker.start();
+      }
+    } else if (_rotateTicker.isActive) {
+      _rotateTicker.stop();
+    }
+  }
+
+  /// 按 `dt` 推进角度。第一帧只记时间（`dt` 未知），避免一次跳一大步。
+  void _onRotateTick(Duration elapsed) {
+    final last = _lastRotateTick;
+    _lastRotateTick = elapsed;
+    if (last == null) return;
+    final dt = (elapsed - last).inMicroseconds / 1e6;
+    if (dt <= 0) return;
+    _controller.advanceAutoRotate(dt);
   }
 
   @override
@@ -124,6 +194,8 @@ class _GeoMapState extends State<GeoMap> {
 
   @override
   void dispose() {
+    _controller.removeListener(_syncRotateTicker);
+    _rotateTicker.dispose();
     _internal?.dispose();
     _engine.dispose();
     super.dispose();
@@ -141,36 +213,51 @@ class _GeoMapState extends State<GeoMap> {
         });
       }
 
-      return ClipRect(
-        child: ListenableBuilder(
-          listenable: _controller,
-          builder: (context, _) => MapInheritedModel(
-            camera: _controller.camera,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                ColoredBox(color: widget.options.background),
-                // One widget type for both modes: switching 2D/3D then updates
-                // this element instead of unmounting it, so the mesh cache and
-                // the decoded tiles survive the switch.
-                TileLayer(
-                  source: widget.source,
-                  engine: _engine,
-                  mode: _globe
-                      ? TileLayerMode.globe
-                      : TileLayerMode.mercator,
+      return PerfProbe(
+          label: 'map',
+          child: ClipRect(
+            child: ListenableBuilder(
+              listenable: _controller,
+              builder: (context, _) => MapInheritedModel(
+                camera: _controller.camera,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ColoredBox(color: widget.options.background),
+                    // One widget type for both modes: switching 2D/3D then updates
+                    // this element instead of unmounting it, so the mesh cache and
+                    // the decoded tiles survive the switch.
+                    PerfProbe(
+                      label: 'tiles',
+                      child: TileLayer(
+                        source: widget.source,
+                        engine: _engine,
+                        mode: _globe
+                            ? TileLayerMode.globe
+                            : TileLayerMode.mercator,
+                      ),
+                    ),
+                    ...widget.children,
+                    GlobeGestureOverlay(
+                      controller: _controller,
+                      onTap: widget.onTap,
+                    ),
+                    // 报表优先：它已含 FPS 一行，两个都挂会叠表 + 跑两个 Ticker。
+                    if (widget.options.showPerfReport)
+                      PerfReportOverlay(
+                        alignment: widget.options.fpsAlignment,
+                        padding: widget.options.fpsPadding,
+                      )
+                    else if (widget.options.showFps)
+                      FpsOverlay(
+                        alignment: widget.options.fpsAlignment,
+                        padding: widget.options.fpsPadding,
+                      ),
+                  ],
                 ),
-                ...widget.children,
-                GlobeGestureOverlay(
-                  controller: _controller,
-                  onTap: widget.onTap,
-                ),
-                if (widget.options.showFps) const FpsOverlay(),
-              ],
+              ),
             ),
-          ),
-        ),
-      );
+          ));
     });
   }
 }

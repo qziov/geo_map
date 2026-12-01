@@ -2,6 +2,49 @@
 
 ## 0.2.1 (unreleased)
 
+### Performance — tech-05 续（2026-12-01）
+
+- `geo_map_core` `TileSelector.visible()`：中心距离改为**先投影一次再排序**，
+  消除比较器内 `O(N·log N)` 次重复球面投影；栅格 `TileLayer.paint()` 与矢量
+  `MvtVectorLayer.build()` 同时受益，输出顺序不变。
+- `geo_map_core` 新增 `TileSelector.cacheKey` / `TileSelectionCache`：按相机值与
+  源范围缓存选片结果；`MvtVectorLayer` 在瓦片陆续到达的同视角场景下不再重跑选片，
+  换源与 dispose 时显式失效。`TileSelector.select` 签名与行为未改。
+- `geo_map/lib/src/engine/tile_layer.dart`：移除未使用的 `dart:ui` import。
+- `PerfMetrics.hilogLine()` + `PerfReportOverlay` 每 2 秒把 HUD 同口径报表以
+  `[perf]` 前缀写进 hilog（纯 ASCII；测试可经 `PerfReportOverlay.logSink` 注入），
+  用于真机外部采样；无样本的项显示 `-`。
+- `mvt_vector_layer.dart` `_paintFills`：填充颜色常量快路径与 `filter` 解耦。
+  旧实现要求 `filter == matchAllFeatures` 才预求值颜色，带 class 过滤的国界样式
+  因此每帧给每个多边形重建 `ExpressionContext` 求色；现在颜色只求一次，
+  `matches` 仍逐要素判断。
+- `mvt_vector_layer.dart` 的 `paint` 增加 `mvt.fills` / `mvt.lines` / `mvt.symbols`
+  三个 paint 探针；`PerfMetrics.hilogLine()` 追加 `pm=` 明细，用于定位 32ms 的构成。
+- 线几何预算单位球坐标：`MvtPolyline.unitXYZ`（`buildMvtLineBucket` 在
+  subdivide/simplify 之后填充），渲染侧 `_mappingFor` 提供 `projectUnit`，
+  `_addPolyline` / `_appendLineQuad` 优先走点积路径，省掉每点每帧的
+  `atan/exp + sin/cos`。无预算数据或平铺模式自动回退旧路径。
+  设备采样显示 5 个 line 层合计约占 paint 的 3/4（fills 8.5 + lines 5.4×5 ≈ 35.5ms）。
+- raster 侧：`line-width < 1px` 的线关闭 AA（省覆盖率混合）；球体裁剪圆 Path
+  改为静态复用（不缩放时圆心/半径不变，只有缩放/视口变化才重建）。
+- 设备 A/B（同 39 块瓦片场景）：fps 19.8 → **29.9**、paint 31.9 → **20.6**、
+  mvt.lines 5.4 → **2.48**、raster 27.3 → **20.0**；raster 目标（<27ms）达成。
+  详见 `globe_lab/docs/TECH-05-RENDER-PERFORMANCE.md`。
+- 新增 `mvt.clip` / `mvt.bg` paint 探针（`pm=` 输出），用于定位 paint 中未被
+  分支覆盖的约 9ms；`_mappingFor` 增加帧内缓存，避免每个 style layer 对同一块
+  瓦片重复构建 `_TileMapping` 与闭包。
+- 四轮采样（n=24）：`mvt.clip=0.00`、`mvt.bg=0.00` 被排除；`paint 23.7 =
+  fills 10.2×1 + lines 2.67×5`，线占 57%。目标 60fps 需 build/raster 同时
+  砍半（当前 34.0 / 25.1），单点优化上限约 40fps；结论与路线见
+  `globe_lab/docs/TECH-05-RENDER-PERFORMANCE.md`。
+- 新增测试：`tile_selector_sort_test.dart`（投影计数 + 顺序护栏）、
+  `tile_selection_cache_test.dart`（命中/失效语义）、
+  `perf_overlay_test.dart` 增加 hilog 行与定时输出护栏。
+- 设备采样结论（2026-12-01 13:11）：`sel` 0.74ms（改造前 8.2ms）、
+  `paint` 31.9ms / `build` 42.2ms / `raster` 27.3ms / fps 19.8。
+  `Failed to SetPresentInfo` 经 `rasterizer.cc:748` 证实是迟到帧的结果而非原因。
+- 详见 `globe_lab/docs/TECH-05-RENDER-PERFORMANCE.md`（含宿主侧启动优化与验证结果）。
+
 ### Added — 要素查询（对标 `queryRenderedFeatures`）
 
 - core 新增 `lib/src/math/point_in_polygon.dart`：`pointInRing` / `pointInPolygon` /

@@ -28,6 +28,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/painting.dart';
 import 'package:geo_map_core/geo_map_core.dart';
 
+import '../diagnostics/resource_ledger.dart';
+
 /// Offset of a box's *center* from its anchor, in pixels, for a MapLibre
 /// `text-anchor` / `icon-anchor` position. x points right, y points down, so the
 /// result matches `anchor_commons.ts` `anchorTranslate`.
@@ -391,6 +393,7 @@ class _LabelCache {
         '|${label.fontSize}|${label.color.value}|${label.opacity}';
     final hit = _painters[key];
     if (hit != null) return hit;
+    ResourceLedger.created(ResourceKind.textPainter, 'symbol.label');
     final painter = TextPainter(
       text: TextSpan(
         text: label.text,
@@ -409,6 +412,7 @@ class _LabelCache {
         '|${label.opacity}';
     final hit = _haloPainters[key];
     if (hit != null) return hit;
+    ResourceLedger.created(ResourceKind.textPainter, 'symbol.halo');
     final painter = TextPainter(
       text: TextSpan(
         text: label.text,
@@ -430,15 +434,18 @@ class _LabelCache {
     while (map.length > _max) {
       final oldest = map.keys.first;
       map.remove(oldest)?.dispose();
+      ResourceLedger.released(ResourceKind.textPainter, 'symbol.label');
     }
   }
 
   void clear() {
     for (final p in _painters.values) {
       p.dispose();
+      ResourceLedger.released(ResourceKind.textPainter, 'symbol.label');
     }
     for (final p in _haloPainters.values) {
       p.dispose();
+      ResourceLedger.released(ResourceKind.textPainter, 'symbol.halo');
     }
     _painters.clear();
     _haloPainters.clear();

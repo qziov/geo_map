@@ -19,6 +19,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/painting.dart';
 import 'package:geo_map_core/geo_map_core.dart';
 
+import '../diagnostics/resource_ledger.dart';
+
 class SpriteAtlas {
   SpriteAtlas({required this.image, required this.index});
 
@@ -55,13 +57,19 @@ class SpriteAtlas {
       final codec = await ui.instantiateImageCodec(
         imageBytes is Uint8List ? imageBytes : Uint8List.fromList(imageBytes),
       );
+      ResourceLedger.created(ResourceKind.codec, 'sprite.decode');
       final frame = await codec.getNextFrame();
       codec.dispose();
+      ResourceLedger.released(ResourceKind.codec, 'sprite.decode');
+      ResourceLedger.created(ResourceKind.image, 'sprite.decode');
       return SpriteAtlas(image: frame.image, index: index);
     } catch (_) {
       return null;
     }
   }
 
-  void dispose() => image.dispose();
+  void dispose() {
+    image.dispose();
+    ResourceLedger.released(ResourceKind.image, 'sprite.decode');
+  }
 }
