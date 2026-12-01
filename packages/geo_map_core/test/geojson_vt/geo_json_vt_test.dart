@@ -83,6 +83,28 @@ void main() {
       expect(index.tile(3, 4, 4), isNotNull);
     });
 
+    test('面占用的缓冲压到亚像素，避免半透明填充在瓦片边界双重混色', () {
+      // 半透明填充在相邻瓦片的重叠带里会混两次 alpha（0.28 → 约 0.48），
+      // 边缘现出规则网格。面的 buffer 因此与线分开，默认只留 2 tile units。
+      final index = GeoJsonVtIndex.build([_bigBox()]);
+      final tile = index.tile(1, 0, 0)!;
+      final points = tile.features.single.geometry.expand((ring) => ring);
+      for (final p in points) {
+        expect(p.x, inInclusiveRange(-2.5, 4096 + 2.5));
+        expect(p.y, inInclusiveRange(-2.5, 4096 + 2.5));
+      }
+    });
+
+    test('线仍保留完整 buffer（圆头、虚线相位不被瓦片边界切断）', () {
+      final index = GeoJsonVtIndex.build([_line(const [(10, -60), (10, 60)])]);
+      // z1 的 x=0 瓦片覆盖 lng -180..0，这条线一路延伸到 lng 60，
+      // 因此必然有顶点被裁在 extent + buffer 上（而不是 extent）。
+      final tile = index.tile(1, 0, 0)!;
+      final xs = tile.features.single.geometry.expand((run) => run).map((p) => p.x);
+      expect(xs.any((x) => x > 4096), isTrue, reason: '线的几何应溢出瓦片右边界');
+      expect(xs.every((x) => x <= 4096 + 64 + 0.5), isTrue);
+    });
+
     test('越界与超 maxZoom 的请求返回 null，不抛异常', () {
       final index = GeoJsonVtIndex.build(
         [_bigBox()],

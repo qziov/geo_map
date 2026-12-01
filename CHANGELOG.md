@@ -2,6 +2,22 @@
 
 ## 0.2.1 (unreleased)
 
+### Fixed — 面要素在瓦片边界的半透明重叠（2026-12-01）
+
+- 现象：`fill-opacity < 1` 时，瓦片边界出现规则网格状条纹——重叠带把 alpha 混了
+  两次（0.28 → 约 0.48），看起来像一圈更艳/更深的细线。
+- 根因：`buildMvtFillBucket` **完全不裁几何**，面带着 64 tile units 的 buffer
+  参与三角化；相邻瓦片的 buffer 互相重叠 128 units（300px 的瓦片上约 4~5px）。
+  线有 `clipMvtPolylineToExtent` 裁到 extent，面没有对应处理。
+- 为什么不逐瓦片裁剪：`fillBatcher` 把所有瓦片的填充合成**一次**
+  `drawVertices`，按瓦片 `clipRect` 会把批绘制拆散；MapLibre 靠模板缓冲（stencil）
+  保证每像素只画一次，Canvas 没有 stencil。
+- 修法（数据层）：新增 `GeoJsonVtOptions.fillBuffer`，**面**只保留亚像素缓冲
+  （默认 2 tile units ≈ 300px 瓦片上的 0.15px），既盖住抗锯齿接缝，又让双重
+  混合带落到看不见的尺度；线仍然用 64，圆头/虚线相位不受影响。
+- 回归：新增 2 条断言（面的几何不越出 `±fillBuffer`；线仍溢出到
+  `extent + buffer`）。
+
 ### Fixed — 平移卡顿：`indexMaxZoom` 回退到 3（2026-12-01）
 
 - 上一版把 `GeoJsonVtOptions.indexMaxZoom` 默认值从 3 调到 2 想省加载时间，

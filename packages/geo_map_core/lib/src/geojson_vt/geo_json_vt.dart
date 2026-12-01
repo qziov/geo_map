@@ -54,6 +54,7 @@ class GeoJsonVtOptions {
     this.indexMaxZoom = 3,
     this.extent = 4096,
     this.buffer = 64,
+    this.fillBuffer = 2,
     this.tolerance = 3,
     this.maxCachedTiles = 512,
   });
@@ -82,8 +83,20 @@ class GeoJsonVtOptions {
   final int extent;
 
   /// 瓦片四周的缓冲区（tile units）。裁到 `0..extent` 会把线端圆头、虚线相位
-  /// 和 `line-width` 的外扩一刀切断，所以几何必须溢出瓦片边界。
+  /// 和 `line-width` 的外扩一刀切断，所以线段几何必须溢出瓦片边界。
   final int buffer;
+
+  /// **面**要素的缓冲区（tile units），默认 2。
+  ///
+  /// 面不能和线共用 [buffer]：填充是半透明叠色，相邻瓦片各自把 buffer 里的
+  /// 同一片区域画一遍，重叠带会**混两次 alpha**（0.28 → 约 0.48），在瓦片边界
+  /// 现出规则的深色/更艳网格。MapLibre 用模板缓冲保证每像素只画一次，Canvas
+  /// 没有 stencil，而 `fillBatcher` 把所有瓦片合成一次 `drawVertices`，也不能
+  /// 退化成逐瓦片裁剪。
+  ///
+  /// 所以把面的 buffer 压到亚像素：2 单位在 4096 的瓦片上是 0.05%（300px 的瓦片
+  /// 约 0.15px），既盖住抗锯齿接缝，又让双重混合带落到看不见的尺度。
+  final int fillBuffer;
 
   /// 输出时的简化容差（tile units）。瓦片在它自己的 zoom 上大约都是 256~512 px，
   /// 所以这个值在屏幕上是**近似恒定**的亚像素量，不需要随 z 缩放。
@@ -97,6 +110,7 @@ class GeoJsonVtOptions {
     int? indexMaxZoom,
     int? extent,
     int? buffer,
+    int? fillBuffer,
     double? tolerance,
     int? maxCachedTiles,
   }) =>
@@ -105,13 +119,14 @@ class GeoJsonVtOptions {
         indexMaxZoom: indexMaxZoom ?? this.indexMaxZoom,
         extent: extent ?? this.extent,
         buffer: buffer ?? this.buffer,
+        fillBuffer: fillBuffer ?? this.fillBuffer,
         tolerance: tolerance ?? this.tolerance,
         maxCachedTiles: maxCachedTiles ?? this.maxCachedTiles,
       );
 
   @override
   String toString() => 'GeoJsonVtOptions(index≤$indexMaxZoom, max≤$maxZoom, '
-      'extent=$extent, buffer=$buffer, tol=$tolerance)';
+      'extent=$extent, buffer=$buffer/$fillBuffer, tol=$tolerance)';
 }
 
 /// 瓦片内一条要素的几何类型（与 MVT 的 `GeomType` 一一对应）。
@@ -295,16 +310,16 @@ class GeoJsonVtIndex {
   /// 把 [features] 裁到 `(z,x,y) ± buffer`；空节点返回 `null`。
   _Node? _buildNode(int z, int x, int y, List<_RawFeature> features) {
     final size = 1.0 / (1 << z);
-    final pad = options.buffer / options.extent * size;
-    final bounds = VtBounds(
-      x * size,
-      y * size,
-      (x + 1) * size,
-      (y + 1) * size,
-    ).inflate(pad);
+    final tile = VtBounds(x * size, y * size, (x + 1) * size, (y + 1) * size);
+    // 面与线用不同的 buffer —— 面的半透明填充一旦重叠就会混两次 alpha，
+    // 见 [GeoJsonVtOptions.fillBuffer]。
+    final lineBounds = tile.inflate(options.buffer / options.extent * size);
+    final fillBounds = tile.inflate(options.fillBuffer / options.extent * size);
 
     final out = <_RawFeature>[];
     for (final feature in features) {
+      final bounds =
+          feature.kind == VtGeomKind.polygon ? fillBounds : lineBounds;
       if (!feature.bounds.overlaps(bounds)) continue;
       final clipped = _clipRaw(feature, bounds);
       if (clipped != null) out.add(clipped);
