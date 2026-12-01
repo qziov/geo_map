@@ -60,6 +60,12 @@ GeoMap (widget/geo_map.dart)          组装：InheritedModel(camera) + 图层 +
    - 平面 GeoJSON：先解缠经度得**连续 x**（`_projectContinuous`），每要素按 `visibleWorldCopies` 平移重绘（等价 MapLibre `getVisibleUnwrappedCoordinates`）；多环再按外环/洞归一化绕向
    - symbol：`buildMvtSymbolBucket`（点要素 → 归一化锚点）→ 每要素解析成图标+文字对
      → `SymbolPainter` 量盒 → `SymbolPlacer` 决策 → 绘制（halo 先、填充后）
+5b. `GeoJsonTileSource`（大 GeoJSON 的另一条路，与 5 的 GeoJSON 直绘并列）：
+   - 建索引：`Isolate.run` 里按 `indexMaxZoom` 逐级四分，每级把要素裁到「瓦片 ± buffer」，
+     越深越少（空间裁剪）；`indexMaxZoom` 以下由 `tile(z,x,y)` 从最近祖先下钻并进 LRU
+   - 取片：节点 → 瓦片单位 → 按 zoom 容差 Douglas–Peucker → 丢掉退化要素
+   - 编码：`encodeVtTileToMvt` 产出合法 MVT 字节，之后**完全复用 5 的 MVT 管线**
+     （解码池 / `unitXYZ` 预烘焙 / 瓦片 LRU / 体裁剪 / 符号碰撞）
 6. `GeoFeatureRegistry.queryFeatures(tap)`（要素查询，对标 MapLibre `queryRenderedFeatures`）：
    - 引擎 `projectForPick` 归一投影（平面折到最近世界副本；球面识别 `(-1e6,-1e6)` 背面哨兵）
    - core `planFeatureQuery`：按几何类型分派 —— 点 = 屏幕半径，面 = 地理空间
@@ -80,6 +86,9 @@ GeoMap (widget/geo_map.dart)          组装：InheritedModel(camera) + 图层 +
 | 极帽·两种 regimes | 需要列数 ≤ 64：逐列楔形（各自贴图、清晰）；否则**一整条带、单张贴图**（相机在极冠内、弧绕极一圈时）。逐列楔形在这个区间意味着每帧 4096 个 mesh、4096 张不同图片拼在一起 —— 即"放射状铺满视口" |
 | 日界线·瓦片 | 墨卡托投影按**相机相对经度**计算，跨 ±180° 的瓦片不会被劈成两半（每 tile 一个仿射基，`tileAffine`） |
 | 日界线·GeoJSON 直绘 | 逐顶点 `wrapLongitude` 会让环的两半落到相反世界副本 → 屏幕级长弦。`StyleVectorLayer` 平面分支先 `unwrapLongitudes` 解缠、锚定最近副本得到**连续 x**，再按 `visibleWorldCopies` 平移重绘；`_normalizeRings` 归一化绕向（洞正确挖空） |
+| GeoJSON 走瓦片 | `StyleVectorLayer` 每帧遍历**全量**要素（`O(全量顶点) × 帧率`，与可见范围无关）。`GeoJsonTileSource` 把 GeoJSON 预切片并编成 MVT，渲染改走 `MvtVectorLayer`，只碰可见瓦片；代价是一次 encode→decode 往返（编码在主 isolate，单瓦片亚毫秒级）|
+| GeoJSON 不做经度展开 | 切片时逐点线性投影 `x=(lng+180)/360`，与 geojson-vt 一致。展开只能按「相邻经度差取最短」猜，`-170°..170°` 这种真实 340° 宽的面会被压成日界线旁 20° 细条（静默改数据）；跨 180° 的要素由调用方先切 |
+| 环绕向口径 | 瓦片空间 y 向下，外环必须让 `mvtRingSignedArea > 0`（屏幕顺时针），否则 `classifyMvtPolygonRings` 会把洞当成新外环、填充翻掉。索引投影阶段归一化一次，Sutherland–Hodgman 不反转方向 |
 | 平面无限滚动 | `FlatProjectionDelegate.panCenter` / `anchorCenter` 把经度 **wrap**（不 clamp 到 ±180）→ 水平可无限平移；渲染侧世界副本（栅格 `AffineGeometry.worldCopies`、矢量 `visibleWorldCopies`）保证接缝无缝 |
 | 碰撞网格 | 25px 均匀网格（`CollisionIndex` 默认值）：插入写进所有相交 cell，查询先收候选再比矩形。放置期**只查阻断网格**，`text-ignore-placement` 的符号插进另一张网格（不挤别人，但仍会被挡住）|
 | 要素查询·分派 | 按几何类型分派两套策略：点走**屏幕半径**（与"看到的圆点"一致），面走**地理空间** point-in-polygon（与缩放/平移/世界副本/球面遮挡无关）。线要素 v1 不命中 |

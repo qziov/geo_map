@@ -2,6 +2,31 @@
 
 ## 0.2.1 (unreleased)
 
+### Added — GeoJSON 走瓦片索引（`GeoJsonTileSource`，2026-12-01）
+
+针对「大 GeoJSON 加载效率没有优化空间」：`StyleVectorLayer` 每帧遍历 source 的
+**全部**要素并重建 `Path`（`style_vector_layer.dart:273`），成本 =
+`O(全量顶点) × 帧率`，与屏幕上看得见多少无关——瓦片底图那套优化对它零帮助。
+这里改走 geojson-vt 的路子，把 GeoJSON 预切片后**编成 MVT**，让渲染交给
+`MvtVectorLayer`，从而白拿已经调优过的管线。
+
+- `geo_map_core/src/geojson_vt/`：geojson-vt 的 Dart 版。按 `indexMaxZoom`
+  逐级四分，每级把要素裁到「瓦片 ± buffer」（Sutherland–Hodgman 裁环 /
+  Liang–Barsky 裁折线）；`indexMaxZoom` 以下由 `tile(z,x,y)` 从最近祖先下钻并进
+  LRU；输出换算到瓦片单位后按容差做 Douglas–Peucker 并丢弃退化要素。
+- `geo_map_core/src/mvt/mvt_encode.dart`：MVT 编码器（varint / zigzag 增量几何
+  命令 / keys-values 去重 / 环绕向按 `classifyMvtPolygonRings` 口径归一 /
+  数值 id 透传）。
+- `geo_map/src/style/geojson_tile_source.dart`：`GeoTileSource` 实现。建索引在
+  `Isolate.run`（web 内联），编码结果带 LRU；空白瓦片回 `notFound`，让引擎按
+  「404 永不拉黑」的语义处理。
+- **不做经度展开**（与 geojson-vt 一致）：展开只能按「相邻经度差取最短」来猜，
+  而 `-170°..170°` 这种真实横跨 340° 的面会被压成日界线旁 20° 的细条——属于静默
+  改数据。跨 180° 的要素由调用方先切（`splitRingAtSeam`）。
+- 测试：`geo_map_core/test/geojson_vt/`（12 条：空间裁剪 / 绕向 / 简化 / 越界 /
+  编码往返 / 缓存）与 `geo_map/test/geojson_tile_source_test.dart`（6 条，含
+  2D 与球面投影下的真实光栅化像素断言）。
+
 ### Reverted — 高 zoom 仿射路径（2026-12-01）
 
 - 回退 `1d3e81b`（`e3d046a`）：z=4.69 时 `coveringZoomLevel` 取整为 **5**，

@@ -50,6 +50,13 @@ export 'package:geo_map_core/geo_map_core.dart'
         MultiLineStringGeometry,
         MultiPolygonGeometry,
         parseGeoJsonFeatures,
+        // GeoJSON → 虚拟瓦片索引：`GeoJsonTileSource` 的输入与切片参数。
+        GeoJsonVtIndex,
+        GeoJsonVtOptions,
+        VtTile,
+        VtTileFeature,
+        VtGeomKind,
+        encodeVtTileToMvt,
         compileFilter,
         FeaturePredicate,
         // Needed to implement `GeoTileSource` outside this package.
@@ -76,6 +83,7 @@ export 'src/style/style_controller.dart';
 export 'src/style/sprite_atlas.dart';
 export 'src/style/style_vector_layer.dart';
 export 'src/style/mvt_vector_layer.dart';
+export 'src/style/geojson_tile_source.dart';
 // Feature query: register the features you draw, then ask what a tap hit
 // (MapLibre `queryRenderedFeatures`).
 export 'src/query/geo_feature_registry.dart';

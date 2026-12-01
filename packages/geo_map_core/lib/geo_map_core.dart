@@ -3,6 +3,8 @@ library;
 
 export 'src/camera/camera_math.dart';
 export 'src/camera/camera_state.dart';
+export 'src/geojson_vt/geo_json_vt.dart';
+export 'src/geojson_vt/geo_json_vt_clip.dart';
 export 'src/hud/hud_snapshot.dart';
 export 'src/math/geo_geometry.dart';
 export 'src/math/geodesy.dart';
@@ -17,6 +19,7 @@ export 'src/mvt/mvt_async.dart';
 export 'src/mvt/mvt_bucket.dart';
 export 'src/mvt/mvt_clip.dart';
 export 'src/mvt/mvt_dash.dart';
+export 'src/mvt/mvt_encode.dart';
 export 'src/mvt/mvt_resolution.dart';
 export 'src/mvt/mvt_subdivide.dart';
 export 'src/mvt/mvt_triangulate.dart';
