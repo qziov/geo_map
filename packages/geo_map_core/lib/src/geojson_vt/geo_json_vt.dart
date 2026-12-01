@@ -21,11 +21,11 @@
 ///
 /// * 要素在索引里存的是**归一化墨卡托坐标**（`x,y ∈ [0,1]`，y 向南），不是
 ///   每层各自的瓦片坐标——这样下钻时只需换裁剪矩形，不必逐点重标定；
-/// * **不做经度展开**（与 geojson-vt 相同）：`unwrapLongitudes` 只能按「相邻
-///   经度差取最短路径」猜，而 `-170°..170°` 这种**真实横跨 340°** 的面会被猜成
-///   日界线旁 20° 宽的细条，属于静默改数据。因此跨 180° 的线/面按契约需要
-///   调用方先切开（`splitRingAtSeam` / `unwrapLongitudes` 在
-///   `math/antimeridian.dart`）。
+/// * **跨 180° 经线**：按「相邻经度差取最短路径」展开（与 `StyleVectorLayer`
+///   的 `unwrapLongitudes` 同口径），展开后越出世界的部分在**投影阶段**就按
+///   `[0,1]` 边界切成两片（`_splitToWorld`），索引里不再持有世界副本。于是跨
+///   日界线的线/面各留在自己那侧，不会拉出绕球的长弦，也不会在低 zoom 的整世界
+///   瓦片里被重复绘制。
 ///
 /// ## 内存
 ///
@@ -39,7 +39,8 @@ import 'dart:math' as math;
 import 'package:latlong2/latlong.dart';
 
 import '../math/geo_geometry.dart' show Vec2;
-import '../math/projections.dart' show clampMercatorLat, mercatorTAt;
+import '../math/projections.dart'
+    show clampMercatorLat, mercatorTAt, wrapLongitude;
 import '../mvt/mvt.dart' show mvtRingSignedArea;
 import '../mvt/mvt_simplify.dart'
     show polylineLength, ringIsTiny, simplifyPolyline, simplifyRing;
@@ -447,19 +448,18 @@ _RawFeature? _projectFeature(GeoJsonFeature feature) {
         ],
       );
     case LineStringGeometry(:final points):
-      final line = _projectLine(points);
-      if (line.length < 2) return null;
+      final parts = _splitToWorld(_projectLine(points), isRing: false);
+      if (parts.isEmpty) return null;
       return _RawFeature(
         id: id,
         properties: properties,
         kind: VtGeomKind.line,
-        geometry: <List<Vec2>>[line],
+        geometry: parts,
       );
     case MultiLineStringGeometry(:final lines):
       final parts = <List<Vec2>>[];
       for (final line in lines) {
-        final projected = _projectLine(line);
-        if (projected.length >= 2) parts.add(projected);
+        parts.addAll(_splitToWorld(_projectLine(line), isRing: false));
       }
       if (parts.isEmpty) return null;
       return _RawFeature(
@@ -492,7 +492,8 @@ _RawFeature? _projectFeature(GeoJsonFeature feature) {
   }
 }
 
-/// 环集合：投影 + 绕向归一化（外环「屏幕上顺时针」= 面积为正，内环相反）。
+/// 环集合：投影 + 绕向归一化（外环「屏幕上顺时针」= 面积为正，内环相反）+
+/// 按世界边界切段。
 ///
 /// 绕向口径必须与 `mvtRingSignedArea` 一致，否则 `classifyMvtPolygonRings`
 /// 会把洞当成新的外环，填充直接翻掉。
@@ -505,10 +506,42 @@ List<List<Vec2>> _normalizeRingSet(List<List<LatLng>> rings) {
     if (closed == null) continue;
     final wantPositive = i == 0;
     final positive = mvtRingSignedArea(closed) > 0;
-    out.add(positive == wantPositive ? closed : closed.reversed.toList());
+    final oriented = positive == wantPositive ? closed : closed.reversed.toList();
+    out.addAll(_splitToWorld(oriented, isRing: true));
   }
   return out;
 }
+
+/// 世界矩形（归一化墨卡托，`[0,1]²`）。
+const VtBounds _worldRect = VtBounds(0, 0, 1, 1);
+
+/// 把**展开后**的折线/环切进世界矩形，返回落在世界内的若干片。
+///
+/// 为什么在投影阶段切、而不是在切片阶段给每块瓦片复制 `±1` 平移副本：低 zoom 的
+/// 瓦片把整个世界连同 buffer 都罩住，本体和副本会**同时**落进同一块瓦片（重复
+/// 绘制），而且副本会沿层级一路级联（父节点里已有两份，子节点再各复制一次）。
+/// 先切干净，索引里每条要素就只剩「自己那一段」，切片阶段只做普通矩形裁剪。
+///
+/// 跨日界线的线/面因此被切成两片：一片贴 `x≈1`、一片贴 `x≈0`，各自在自己那侧，
+/// 视觉上由世界副本拼接回连续形状。
+List<List<Vec2>> _splitToWorld(List<Vec2> part, {required bool isRing}) {
+  final out = <List<Vec2>>[];
+  for (final shift in const <double>[0.0, -1.0, 1.0]) {
+    final moved = shift == 0 ? part : _shiftLine(part, shift);
+    if (isRing) {
+      final clipped = clipRingToBounds(moved, _worldRect);
+      if (clipped != null) out.add(clipped);
+    } else {
+      for (final run in clipLineToBounds(moved, _worldRect)) {
+        if (run.length >= 2) out.add(run);
+      }
+    }
+  }
+  return out;
+}
+
+List<Vec2> _shiftLine(List<Vec2> points, double dx) =>
+    <Vec2>[for (final p in points) Vec2(p.x + dx, p.y)];
 
 List<Vec2>? _closeRing(List<Vec2> points) {
   final open = points.length >= 2 &&
@@ -521,23 +554,37 @@ List<Vec2>? _closeRing(List<Vec2> points) {
 }
 
 Vec2 _projectLatLng(LatLng ll) => Vec2(
-      (ll.longitude + 180.0) / 360.0,
+      (wrapLongitude(ll.longitude) + 180.0) / 360.0,
       mercatorTAt(clampMercatorLat(ll.latitude)),
     );
 
-/// 投影一条折线：逐点线性映射到 `x ∈ [0,1]`。
+/// 投影一条折线：按「相邻经度差取最短路径」累积展开后映射到 x。
 ///
-/// **不做经度展开**——这一点与 geojson-vt 一致，也是刻意的：展开只能按「相邻
-/// 经度差取最短路径」来猜，而对 `-170°..170°` 这种**真实横跨 340°** 的面，
-/// 猜短路径会把它压成日界线旁 20° 宽的细条，属于静默改数据。代价是跨 180°
-/// 的线/面会横贯全球——按契约由调用方（或未来的 `splitAtSeam`）先切开。
-List<Vec2> _projectLine(List<LatLng> points) => <Vec2>[
-      for (final ll in points)
-        Vec2(
-          (ll.longitude + 180.0) / 360.0,
-          mercatorTAt(clampMercatorLat(ll.latitude)),
-        ),
-    ];
+/// 展开口径必须与 `StyleVectorLayer`（`unwrapLongitudes`）**一致**，否则同一份
+/// 数据在「直绘」和「瓦片」两条路径上会画出不同的东西。展开后 x 可能落在
+/// `[0,1]` 之外，由 [_splitToWorld] 按世界边界切成两片——于是跨日界线的线/面
+/// 各留在自己那侧，而不是拉出一条绕球的长弦。
+List<Vec2> _projectLine(List<LatLng> points) {
+  final out = <Vec2>[];
+  double? previousLng;
+  var unwrapped = 0.0;
+  for (final ll in points) {
+    final lng = ll.longitude;
+    if (previousLng == null) {
+      unwrapped = lng;
+    } else {
+      unwrapped += wrapLongitude(lng - previousLng);
+    }
+    previousLng = lng;
+    out.add(
+      Vec2(
+        (unwrapped + 180.0) / 360.0,
+        mercatorTAt(clampMercatorLat(ll.latitude)),
+      ),
+    );
+  }
+  return out;
+}
 
 /// `(z, x, y)` 打包成一个 int 作 Map 键：`z ≤ 20` 时 `x/y < 2^29` 无碰撞。
 int _key(int z, int x, int y) => (z << 58) | (x << 29) | y;

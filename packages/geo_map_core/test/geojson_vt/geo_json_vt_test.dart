@@ -36,21 +36,21 @@ GeoJsonFeature _point(double lat, double lng) => GeoJsonFeature(
       properties: const {'kind': 'city', 'name': '北京'},
     );
 
-/// 一个覆盖 `lat -10..10 / lng -170..170` 的矩形面。
+/// 一个覆盖 `lat -10..10 / lng -60..60` 的矩形面（不跨日界线，避免歧义）。
 GeoJsonFeature _bigBox() => _polygon(const [
-      (-10, -170),
-      (-10, 170),
-      (10, 170),
-      (10, -170),
-      (-10, -170),
+      (-10, -60),
+      (-10, 60),
+      (10, 60),
+      (10, -60),
+      (-10, -60),
     ]);
 
 void main() {
   group('GeoJsonVtIndex', () {
     test('z0 拿到全部要素，几何落在 [−buffer, extent+buffer] 内', () {
       final index = GeoJsonVtIndex.build([_bigBox(), _line(const [
-        (0, -170),
-        (0, 170),
+        (0, -60),
+        (0, 60),
       ])]);
       final tile = index.tile(0, 0, 0);
 
@@ -120,27 +120,90 @@ void main() {
       expect(z3.length, greaterThan(z0.length));
     });
 
-    test('不做经度展开：横跨 340° 的大面不会被压成日界线旁的细条', () {
-      // -170°..170° 是**真实** 340° 宽。若按「相邻经度差取最短路径」展开，
-      // 它会变成 20° 宽的细条——这是静默改数据，必须挡住。
-      final index = GeoJsonVtIndex.build([_bigBox()]);
-      final ring = index.tile(0, 0, 0)!.features.single.geometry.single;
-      final xs = ring.map((p) => p.x).toList();
-      final span = xs.reduce((a, b) => a > b ? a : b) -
-          xs.reduce((a, b) => a < b ? a : b);
-      expect(span, greaterThan(4096 * 0.8), reason: '340° ≈ 0.94 × extent');
+    test('跨 180° 的面被切成两片，各留在世界自己那侧', () {
+      // 178°E → 178°W，2° 宽的小面横跨日界线。按最短路径展开后 x ∈ [0.994, 1.006]，
+      // 世界两侧各一份平移副本——绝不能变成横贯全球的一条带。
+      final index = GeoJsonVtIndex.build([_polygon(const [
+        (10, 178),
+        (10, -178),
+        (12, -178),
+        (12, 178),
+        (10, 178),
+      ])]);
+
+      final east = index.tile(1, 1, 0);
+      final west = index.tile(1, 0, 0);
+      expect(east, isNotNull, reason: '东侧（x→1）应有半片');
+      expect(west, isNotNull, reason: '西侧（x→0）应有平移副本');
+
+      final eastRing = east!.features.single.geometry.single;
+      final westRing = west!.features.single.geometry.single;
+
+      double span(List<Vec2> ring) =>
+          ring.map((p) => p.x).reduce((a, b) => a > b ? a : b) -
+          ring.map((p) => p.x).reduce((a, b) => a < b ? a : b);
+
+      expect(span(eastRing), lessThan(4096 * 0.1), reason: '东侧那半片很窄');
+      expect(span(westRing), lessThan(4096 * 0.1), reason: '西侧那半片很窄');
+      expect(eastRing.map((p) => p.x).reduce((a, b) => a > b ? a : b),
+          greaterThan(4096 * 0.9), reason: '东侧应贴着瓦片右边缘');
+      expect(westRing.map((p) => p.x).reduce((a, b) => a < b ? a : b),
+          lessThan(4096 * 0.1), reason: '西侧应贴着瓦片左边缘');
     });
 
-    test('跨 180° 的线按契约横贯全球（调用方负责先切开）', () {
-      final index = GeoJsonVtIndex.build([_line(const [
-        (10, 170),
-        (10, -170),
+    test('低 zoom 的整世界瓦片里，跨日界线的面只出现一次（左右各一片）', () {
+      // 回归：曾经用「切片阶段发 ±1 平移副本」，z0 瓦片把整个世界连 buffer 一起
+      // 罩住，本体和副本同时落进同一块瓦片 → 同一块地理区域被画两遍，且副本沿
+      // 层级级联。现在改成投影阶段按世界边界切段，z0 应是**一个要素、两个环**。
+      final index = GeoJsonVtIndex.build([_polygon(const [
+        (10, 178),
+        (10, -178),
+        (12, -178),
+        (12, 178),
+        (10, 178),
       ])]);
-      final line = index.tile(0, 0, 0)!.features.single.geometry.single;
-      final xs = line.map((p) => p.x).toList();
-      final span = xs.reduce((a, b) => a > b ? a : b) -
-          xs.reduce((a, b) => a < b ? a : b);
-      expect(span, greaterThan(4096 * 0.8));
+      final world = index.tile(0, 0, 0)!;
+      expect(world.features.length, 1, reason: '不能重复成两条要素');
+      expect(world.features.single.geometry.length, 2, reason: '左右各一片');
+
+      final xs = world.features.single.geometry
+          .expand((ring) => ring)
+          .map((p) => p.x)
+          .toList();
+      expect(xs.where((x) => x < 4096 * 0.1).isNotEmpty, isTrue);
+      expect(xs.where((x) => x > 4096 * 0.9).isNotEmpty, isTrue);
+    });
+
+    test('跨 180° 的线同样被切开，不拉绕球长弦', () {
+      final index = GeoJsonVtIndex.build([_line(const [
+        (10, 178),
+        (10, -178),
+      ])]);
+
+      final east = index.tile(1, 1, 0)!;
+      final west = index.tile(1, 0, 0)!;
+      for (final tile in [east, west]) {
+        for (final part in tile.features.single.geometry) {
+          final xs = part.map((p) => p.x).toList();
+          final span =
+              xs.reduce((a, b) => a > b ? a : b) - xs.reduce((a, b) => a < b ? a : b);
+          expect(span, lessThan(4096 * 0.1),
+              reason: '每片都应很短；横跨整块瓦片说明没切开');
+        }
+      }
+    });
+
+    test('不跨日界线的要素不会凭空多出平移副本', () {
+      final index = GeoJsonVtIndex.build([_polygon(const [
+        (-1, 99),
+        (-1, 101),
+        (1, 101),
+        (1, 99),
+        (-1, 99),
+      ])]);
+      // lng 100 → x ≈ 0.777，只落在 z1 的东侧瓦片（x=1）。
+      expect(index.tile(1, 1, 0), isNotNull);
+      expect(index.tile(1, 0, 0), isNull);
     });
 
     test('空输入 / 退化几何不崩，也不产出瓦片', () {

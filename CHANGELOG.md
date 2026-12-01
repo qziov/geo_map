@@ -2,6 +2,22 @@
 
 ## 0.2.1 (unreleased)
 
+### Fixed — GeoJSON 瓦片在日界线处绕球（2026-12-01）
+
+- 现象：跨 180° 经线的线/面在瓦片路径上被画成绕球一周的长条。
+- 根因是两段：
+  1. 投影阶段没做经度展开，`179° → -179°` 成了一条横跨 358° 的弦；
+  2. 改法一版用了「切片阶段发 `±1` 平移副本」，但低 zoom 的瓦片把整个世界连
+     buffer 都罩住，本体与副本会**同时**落进同一块瓦片（重复绘制），而且副本
+     沿层级级联复制（父节点两份 → 子节点再各复制一次）。
+- 修法：投影阶段按最短路径展开，并按世界边界切段（`_splitToWorld`）；切片阶段
+  回到普通矩形裁剪，索引里每条要素只留自己那一段。z0 的整世界瓦片现在是
+  「一个要素、左右各一个环」。
+- 展开口径与 `StyleVectorLayer` 的 `unwrapLongitudes` 对齐——两条渲染路径必须
+  画出同一个形状，否则 A/B 对比本身就失真。
+- 回归测试：`geo_json_vt_test.dart` 新增 4 条（面切开 / 线切开 / z0 不重复 /
+  不跨日界线不产生副本）。
+
 ### Added — GeoJSON 走瓦片索引（`GeoJsonTileSource`，2026-12-01）
 
 针对「大 GeoJSON 加载效率没有优化空间」：`StyleVectorLayer` 每帧遍历 source 的
@@ -20,9 +36,9 @@
 - `geo_map/src/style/geojson_tile_source.dart`：`GeoTileSource` 实现。建索引在
   `Isolate.run`（web 内联），编码结果带 LRU；空白瓦片回 `notFound`，让引擎按
   「404 永不拉黑」的语义处理。
-- **不做经度展开**（与 geojson-vt 一致）：展开只能按「相邻经度差取最短」来猜，
-  而 `-170°..170°` 这种真实横跨 340° 的面会被压成日界线旁 20° 的细条——属于静默
-  改数据。跨 180° 的要素由调用方先切（`splitRingAtSeam`）。
+- **跨 180° 经线**：按「相邻经度差取最短路径」展开（与 `StyleVectorLayer` 的
+  `unwrapLongitudes` 同口径），展开后越出世界的部分在**投影阶段**按 `[0,1]`
+  边界切成两片，索引里不持有世界副本（详见下方 Fixed）。
 - 测试：`geo_map_core/test/geojson_vt/`（12 条：空间裁剪 / 绕向 / 简化 / 越界 /
   编码往返 / 缓存）与 `geo_map/test/geojson_tile_source_test.dart`（6 条，含
   2D 与球面投影下的真实光栅化像素断言）。

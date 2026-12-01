@@ -87,7 +87,7 @@ GeoMap (widget/geo_map.dart)          组装：InheritedModel(camera) + 图层 +
 | 日界线·瓦片 | 墨卡托投影按**相机相对经度**计算，跨 ±180° 的瓦片不会被劈成两半（每 tile 一个仿射基，`tileAffine`） |
 | 日界线·GeoJSON 直绘 | 逐顶点 `wrapLongitude` 会让环的两半落到相反世界副本 → 屏幕级长弦。`StyleVectorLayer` 平面分支先 `unwrapLongitudes` 解缠、锚定最近副本得到**连续 x**，再按 `visibleWorldCopies` 平移重绘；`_normalizeRings` 归一化绕向（洞正确挖空） |
 | GeoJSON 走瓦片 | `StyleVectorLayer` 每帧遍历**全量**要素（`O(全量顶点) × 帧率`，与可见范围无关）。`GeoJsonTileSource` 把 GeoJSON 预切片并编成 MVT，渲染改走 `MvtVectorLayer`，只碰可见瓦片；代价是一次 encode→decode 往返（编码在主 isolate，单瓦片亚毫秒级）|
-| GeoJSON 不做经度展开 | 切片时逐点线性投影 `x=(lng+180)/360`，与 geojson-vt 一致。展开只能按「相邻经度差取最短」猜，`-170°..170°` 这种真实 340° 宽的面会被压成日界线旁 20° 细条（静默改数据）；跨 180° 的要素由调用方先切 |
+| GeoJSON 瓦片·日界线 | 投影按「相邻经度差取最短路径」展开（与 `unwrapLongitudes` 同口径），越出 `[0,1]` 的部分在投影阶段就切成两片（`_splitToWorld`），索引里不存世界副本。反过来在切片阶段发 `±1` 副本会重复绘制：低 zoom 瓦片罩住整个世界连 buffer，本体与副本同时落进同一块，且副本沿层级级联 |
 | 环绕向口径 | 瓦片空间 y 向下，外环必须让 `mvtRingSignedArea > 0`（屏幕顺时针），否则 `classifyMvtPolygonRings` 会把洞当成新外环、填充翻掉。索引投影阶段归一化一次，Sutherland–Hodgman 不反转方向 |
 | 平面无限滚动 | `FlatProjectionDelegate.panCenter` / `anchorCenter` 把经度 **wrap**（不 clamp 到 ±180）→ 水平可无限平移；渲染侧世界副本（栅格 `AffineGeometry.worldCopies`、矢量 `visibleWorldCopies`）保证接缝无缝 |
 | 碰撞网格 | 25px 均匀网格（`CollisionIndex` 默认值）：插入写进所有相交 cell，查询先收候选再比矩形。放置期**只查阻断网格**，`text-ignore-placement` 的符号插进另一张网格（不挤别人，但仍会被挡住）|
