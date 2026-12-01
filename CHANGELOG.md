@@ -2,6 +2,26 @@
 
 ## 0.2.1 (unreleased)
 
+### Added — `GeoJsonLayer`：两种预设由调用方选（2026-12-01）
+
+一个枚举切换「完美视觉 / 高速加载」，同一份 `features`、同一套 `StyleSpec`：
+
+| | `visualFidelity` | `fastLoad` |
+| --- | --- | --- |
+| 几何 | 逐点投影，无裁剪折中 | 预切片 + 按 zoom 简化 |
+| 瓦片边界 | 不存在 | 面留 4 tile units 亚像素缓冲 |
+| 每帧成本 | `O(全量顶点)` | `O(可见瓦片顶点)` |
+| 加载 | 无额外成本 | 建索引一次（worker isolate） |
+
+- 切 preset / 换 `features` 会自动重建并**释放**旧索引；有测试固定「切回直绘、
+  再切回瓦片拿到的是新建的一份」，防止泄漏。
+- `fastLoad` 要求样式里每个 fill/line/symbol 层带 `source-layer`（默认
+  `geojson`）。漏了不会白屏无语——`build` 期直接断言，并提示改用
+  `visualFidelity`。
+- `GeoJsonVtOptions` 补 `==`/`hashCode`：`GeoJsonLayer` 每帧重建 widget 时
+  `tileOptions` 是新实例，值相等就不该重建索引。
+- 测试：`geojson_layer_test.dart` 3 条（直绘不建索引 / 瓦片就绪后切换 / 往返释放）。
+
 ### Fixed — 面要素在瓦片边界的半透明重叠（2026-12-01）
 
 - 现象：`fill-opacity < 1` 时，瓦片边界出现规则网格状条纹——重叠带把 alpha 混了

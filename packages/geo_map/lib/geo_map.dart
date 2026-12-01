@@ -84,6 +84,7 @@ export 'src/style/sprite_atlas.dart';
 export 'src/style/style_vector_layer.dart';
 export 'src/style/mvt_vector_layer.dart';
 export 'src/style/geojson_tile_source.dart';
+export 'src/style/geojson_layer.dart';
 // Feature query: register the features you draw, then ask what a tap hit
 // (MapLibre `queryRenderedFeatures`).
 export 'src/query/geo_feature_registry.dart';

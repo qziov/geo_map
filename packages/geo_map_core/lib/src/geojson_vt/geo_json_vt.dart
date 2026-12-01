@@ -128,6 +128,28 @@ class GeoJsonVtOptions {
   @override
   String toString() => 'GeoJsonVtOptions(index≤$indexMaxZoom, max≤$maxZoom, '
       'extent=$extent, buffer=$buffer/$fillBuffer, tol=$tolerance)';
+
+  @override
+  bool operator ==(Object other) =>
+      other is GeoJsonVtOptions &&
+      other.maxZoom == maxZoom &&
+      other.indexMaxZoom == indexMaxZoom &&
+      other.extent == extent &&
+      other.buffer == buffer &&
+      other.fillBuffer == fillBuffer &&
+      other.tolerance == tolerance &&
+      other.maxCachedTiles == maxCachedTiles;
+
+  @override
+  int get hashCode => Object.hash(
+        maxZoom,
+        indexMaxZoom,
+        extent,
+        buffer,
+        fillBuffer,
+        tolerance,
+        maxCachedTiles,
+      );
 }
 
 /// 瓦片内一条要素的几何类型（与 MVT 的 `GeomType` 一一对应）。
