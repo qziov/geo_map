@@ -37,6 +37,11 @@
   fills 10.2×1 + lines 2.67×5`，线占 57%。目标 60fps 需 build/raster 同时
   砍半（当前 34.0 / 25.1），单点优化上限约 40fps；结论与路线见
   `globe_lab/docs/TECH-05-RENDER-PERFORMANCE.md`。
+- **B：高 zoom 仿射路径**。`flat || z >= 5` 时，填充/实线的几何缓存为瓦片
+  `[0,1]` 坐标的 `Path`（`_TilePathCache`，LRU 192），每帧只投影 NW/NE/SW
+  三个角、`canvas.transform` 后复用；线宽按矩阵近似缩放补偿。`z < 5` 全球
+  视图回退逐顶点（z3 瓦片跨 45°，单仿射误差约 38px）。虚线回退旧路径。
+  边界：只降 CPU（build），不降 raster。
 - 新增测试：`tile_selector_sort_test.dart`（投影计数 + 顺序护栏）、
   `tile_selection_cache_test.dart`（命中/失效语义）、
   `perf_overlay_test.dart` 增加 hilog 行与定时输出护栏。
