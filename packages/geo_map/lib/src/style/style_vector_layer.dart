@@ -453,6 +453,10 @@ class _StyleVectorPainter extends CustomPainter {
       opacity: o,
       mercatorSampling: layer.boolean('mercator-sampling', ctx) ?? false,
       subdivisions: img.subdivisions,
+      brightnessMin: layer.number('raster-brightness-min', ctx) ?? 0,
+      brightnessMax: layer.number('raster-brightness-max', ctx) ?? 1,
+      contrast: layer.number('raster-contrast', ctx) ?? 0,
+      saturation: layer.number('raster-saturation', ctx) ?? 0,
     );
   }
 

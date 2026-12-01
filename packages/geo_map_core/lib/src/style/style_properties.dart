@@ -41,6 +41,16 @@ const Map<String, Map<String, StylePropertyDef>> layerPaintDefs = {
     // the mesh must sample Mercator y rather than linear latitude.
     'mercator-sampling': StylePropertyDef(StylePropertyType.boolean,
         defaultValue: false),
+    // 颜色调整（与 MapLibre raster 语义一致）：
+    // 亮度重映射 [min,max] → 对比度 (-1..1) → 饱和度 (-1..1)。
+    'raster-brightness-min': StylePropertyDef(StylePropertyType.number,
+        defaultValue: 0, interpolated: true),
+    'raster-brightness-max': StylePropertyDef(StylePropertyType.number,
+        defaultValue: 1, interpolated: true),
+    'raster-contrast': StylePropertyDef(StylePropertyType.number,
+        defaultValue: 0, interpolated: true),
+    'raster-saturation': StylePropertyDef(StylePropertyType.number,
+        defaultValue: 0, interpolated: true),
   },
   'background': {
     'background-color': StylePropertyDef(StylePropertyType.color,
