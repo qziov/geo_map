@@ -239,7 +239,10 @@ class SymbolPainter {
   ///
   /// Returns how many were drawn, which a HUD can show as "labels x/y".
   int paint(Canvas canvas, List<SymbolSpec> symbols) {
-    if (symbols.isEmpty) return 0;
+    if (symbols.isEmpty) {
+      _cache.disposePending();
+      return 0;
+    }
     _listenForFonts();
 
     final prepared = <_Prepared>[];
@@ -247,7 +250,10 @@ class SymbolPainter {
       final preparedSpec = _prepare(spec);
       if (preparedSpec != null) prepared.add(preparedSpec);
     }
-    if (prepared.isEmpty) return 0;
+    if (prepared.isEmpty) {
+      _cache.disposePending();
+      return 0;
+    }
 
     final placer = SymbolPlacer(
       width: viewport.width,
@@ -270,10 +276,16 @@ class SymbolPainter {
     ]);
 
     var drawn = 0;
-    for (var i = 0; i < prepared.length; i++) {
-      if (!decisions[i].isPlaced) continue;
-      _draw(canvas, prepared[i]);
-      drawn++;
+    try {
+      for (var i = 0; i < prepared.length; i++) {
+        if (!decisions[i].isPlaced) continue;
+        _draw(canvas, prepared[i]);
+        drawn++;
+      }
+    } finally {
+      // 画完才释放本帧被淘汰的 painter：`_prepare` 与 `_draw` 之间不能有
+      // 已 dispose 的对象。
+      _cache.disposePending();
     }
     return drawn;
   }
@@ -386,6 +398,14 @@ class _LabelCache {
   final LinkedHashMap<String, TextPainter> _painters = LinkedHashMap();
   final LinkedHashMap<String, TextPainter> _haloPainters = LinkedHashMap();
 
+  /// 本帧被淘汰、但要等绘制结束才能销毁的 painter。
+  ///
+  /// `paint()` 是「先全部 `_prepare`（插入缓存）、再 `_draw`」。一帧符号数超过
+  /// [_max] 时，LRU 会把**前面刚准备、马上要画**的 painter 淘汰掉；旧实现当场
+  /// `dispose()`，`_draw` 再碰它就是 `!debugDisposed` 断言（天气图层叠加后
+  /// 每帧刷屏）。淘汰只出队、帧末统一释放，顺序就安全了。
+  final List<({TextPainter painter, String site})> _pendingDispose = [];
+
   static const int _max = 600;
 
   TextPainter painterFor(LabelSpec label) {
@@ -402,7 +422,7 @@ class _LabelCache {
       textDirection: TextDirection.ltr,
       maxLines: 1,
     )..layout();
-    _insert(_painters, key, painter);
+    _insert(_painters, key, painter, 'symbol.label');
     return painter;
   }
 
@@ -421,7 +441,7 @@ class _LabelCache {
       textDirection: TextDirection.ltr,
       maxLines: 1,
     )..layout();
-    _insert(_haloPainters, key, painter);
+    _insert(_haloPainters, key, painter, 'symbol.halo');
     return painter;
   }
 
@@ -429,13 +449,26 @@ class _LabelCache {
     LinkedHashMap<String, TextPainter> map,
     String key,
     TextPainter painter,
+    String site,
   ) {
     map[key] = painter;
     while (map.length > _max) {
       final oldest = map.keys.first;
-      map.remove(oldest)?.dispose();
-      ResourceLedger.released(ResourceKind.textPainter, 'symbol.label');
+      final removed = map.remove(oldest);
+      if (removed != null) {
+        _pendingDispose.add((painter: removed, site: site));
+      }
     }
+  }
+
+  /// 一帧绘制结束后调用，释放本帧被淘汰的 painter。
+  void disposePending() {
+    if (_pendingDispose.isEmpty) return;
+    for (final entry in _pendingDispose) {
+      entry.painter.dispose();
+      ResourceLedger.released(ResourceKind.textPainter, entry.site);
+    }
+    _pendingDispose.clear();
   }
 
   void clear() {
