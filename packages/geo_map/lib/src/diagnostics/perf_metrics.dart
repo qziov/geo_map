@@ -571,12 +571,13 @@ class PerfMetrics {
     // paint 内部构成：填充 / 线 / 符号各自耗时。只有确实记录了才输出，
     // 免得给不画矢量的页面加噪声。
     if (_probePaint.isNotEmpty) {
-      final parts = <String>[];
-      for (final label in _probePaint.keys) {
-        final value = probePaintMs(label);
-        if (value > 0) parts.add('$label=${ms(value)}');
+      final entries = <(String, double)>[
+        for (final label in _probePaint.keys)
+          if (probePaintMs(label) >= 0.2) (label, probePaintMs(label)),
+      ]..sort((a, b) => b.$2.compareTo(a.$2));
+      if (entries.isNotEmpty) {
+        sb.write(' pm=${entries.take(8).map((e) => '${e.$1}=${ms(e.$2)}').join(',')}');
       }
-      if (parts.isNotEmpty) sb.write(' pm=${parts.join(',')}');
     }
     sb
       ..write(' jank=$jankFrames/$frameCount')

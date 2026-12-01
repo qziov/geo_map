@@ -1063,7 +1063,9 @@ class _MvtPainter extends CustomPainter {
         final sw = PerfMetrics.start();
         _paintLines(
             canvas, layer, sourceLayer, projector, state, flat, drawOrder);
-        PerfMetrics.recordProbePaint('mvt.lines', sw);
+        // 按图层拆开：5 个 line 层的均值会把"国界/省界"和三条虚线混在一起，
+        // 看不出该修哪一层。label 用 layer.id（ASCII）。
+        PerfMetrics.recordProbePaint('ln.${layer.id}', sw);
       } else if (layer.type == 'symbol') {
         symbolLayers.add(layer);
       }
