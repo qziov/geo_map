@@ -185,9 +185,6 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
   /// 线的顶点批次（与填充分开：线的 AA 设置不同，不能混进同一个 drawVertices）。
   final _FillMeshBatcher _lineBatcher = _FillMeshBatcher();
 
-  /// 高 zoom 的瓦片局部 Path（跨帧复用，样式变化时整体失效）。
-  final _TilePathCache _affinePaths = _TilePathCache();
-
   /// 选片结果跨帧复用：瓦片到达只 bump `_revision`，相机和源范围都没变时
   /// 没必要重跑整轮 `TileSelector.select`（设备实测 sel 8.2 ms/次）。
   final TileSelectionCache _selectionCache = TileSelectionCache();
@@ -608,8 +605,7 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
               scheme: widget.source.scheme,
               imageSources: imageSources,
               fillBatcher: _fillBatcher,
-              lineBatcher: _lineBatcher,
-              affinePaths: _affinePaths,
+          lineBatcher: _lineBatcher,
             ),
             child: const SizedBox.expand(),
           ),
@@ -662,15 +658,6 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
 /// 线程反而更贵；线越粗，Skia 描边的边际成本越高，网格才划算。1.0 只是"允许"，
 /// 真的想省得在 3px 以上才明显。
 const double _kLineMeshMinWidth = 1.0;
-
-/// 球面模式下启用「局部 Path + 每瓦片仿射」的最低 zoom。
-///
-/// 判据是**曲率**，不是屏幕尺寸：z3 一块瓦片跨 45°，正交投影边缘弦高
-/// `R·(1−cos22.5°) ≈ 0.076R`（R≈500px 时约 38px），屏幕跨度再小也不能用仿射。
-/// z5 张角 11.25° → 弦高约 2.4px；z6 → 0.6px。取 5 作为视觉无损的起点。
-///
-/// 平面（Mercator）没有曲率问题，不受此限。
-const int _kAffineMinZoom = 5;
 
 /// LOD 旋钮（单位：屏幕像素）。抽稀容差与"小要素"阈值都以它为准。
 ///
@@ -777,35 +764,6 @@ class _TileMapping {
 ///
 /// `ui.Vertices` 的索引在构造时被转成 **Uint16**（见 `painting.dart` 的
 /// `Vertices` 构造），所以一批最多 65535 个顶点；超了就拒收，让调用方回退 Path。
-/// 瓦片局部坐标的 `Path` 缓存（B 路径）。
-///
-/// 高 zoom 时一块瓦片的几何在屏幕上近似仿射，可以把「瓦片坐标 → Path」这件事
-/// 只做一次，跨帧/跨相机复用；每帧只算三个角点的投影并 `canvas.transform`。
-/// 低 zoom 不走这里（曲率误差不可接受）。
-class _TilePathCache {
-  static const int maxEntries = 192;
-
-  final Map<String, Path> _paths = {};
-  final List<String> _order = [];
-
-  Path acquire(String key, Path Function() build) {
-    final hit = _paths[key];
-    if (hit != null) return hit;
-    final path = build();
-    _paths[key] = path;
-    _order.add(key);
-    if (_order.length > maxEntries) {
-      _paths.remove(_order.removeAt(0));
-    }
-    return path;
-  }
-
-  void clear() {
-    _paths.clear();
-    _order.clear();
-  }
-}
-
 class _MeshBatch {
   static const int maxVertices = 65000;
 
@@ -904,7 +862,6 @@ class _MvtPainter extends CustomPainter {
     required this.imageSources,
     required this.fillBatcher,
     required this.lineBatcher,
-    required this.affinePaths,
   });
 
   final StyleSpec style;
@@ -927,9 +884,6 @@ class _MvtPainter extends CustomPainter {
 
   /// 线的顶点缓冲池。
   final _FillMeshBatcher lineBatcher;
-
-  /// 高 zoom 的瓦片局部 Path 缓存（由 State 持有，跨帧复用）。
-  final _TilePathCache affinePaths;
 
   /// 本帧创建、待帧末释放的 `Vertices`（带创建点，便于账本对账）。
   ///
@@ -1245,21 +1199,6 @@ class _MvtPainter extends CustomPainter {
       final tile = decoded[key];
       final buckets = tile?.fills[sourceLayer];
       if (tile == null || buckets == null) continue;
-      // 高 zoom：瓦片在屏幕上足够小，几何近似仿射 → 走局部 Path 缓存。
-      // 低 zoom（全球视图）仍逐顶点投影，否则曲面误差可达几十像素。
-      if (colorConstant &&
-          (flat || key.z >= _kAffineMinZoom) &&
-          _paintTileFillsAffine(
-            canvas,
-            layer,
-            key,
-            buckets,
-            projector,
-            state,
-            constantFill,
-          )) {
-        continue;
-      }
       final meshes = tile.fillMeshes[sourceLayer];
       final mapping = _mappingFor(key, projector, state, flat);
       if (mapping == null) continue;
@@ -1356,146 +1295,6 @@ class _MvtPainter extends CustomPainter {
         );
       }
     }
-  }
-
-  /// 瓦片 `[0,1]² → 屏幕` 的仿射矩阵与近似缩放；角点不可投影时返回 `null`。
-  ({Float64List matrix, double scale})? _tileAffineFor(
-    TileKey key,
-    GeoProjector projector,
-    CameraState state,
-  ) {
-    final nw = projector.project(_latLng(key, key.x, 0, 0), state);
-    final ne = projector.project(_latLng(key, key.x, 1, 0), state);
-    final sw = projector.project(_latLng(key, key.x, 0, 1), state);
-    if (nw == null || ne == null || sw == null) return null;
-    final ux = ne.x - nw.x;
-    final uy = ne.y - nw.y;
-    final vx = sw.x - nw.x;
-    final vy = sw.y - nw.y;
-    final det = ux * vy - uy * vx;
-    if (det.abs() < 1e-6) return null;
-    return (
-      matrix: Float64List.fromList(<double>[
-        ux, uy, 0, 0, //
-        vx, vy, 0, 0, //
-        0, 0, 1, 0, //
-        nw.x, nw.y, 0, 1, //
-      ]),
-      scale: math.sqrt(det.abs()),
-    );
-  }
-
-  /// 高 zoom 的线：局部 `Path` 缓存 + 仿射 + 线宽补偿。
-  ///
-  /// `canvas.transform` 会同时缩放 `strokeWidth`，所以局部线宽要除以矩阵的
-  /// 近似缩放，屏幕上仍是样式里的像素宽度。只处理实线；虚线要按屏幕像素切分，
-  /// 回退旧路径（虚线层数据量小，不是瓶颈）。
-  bool _paintTileLinesAffine(
-    Canvas canvas,
-    StyleLayer layer,
-    TileKey key,
-    List<MvtPolyline> buckets,
-    GeoProjector projector,
-    CameraState state,
-    int argb,
-    double width,
-    StrokeCap cap,
-    StrokeJoin join,
-  ) {
-    final affine = _tileAffineFor(key, projector, state);
-    if (affine == null) return false;
-    final path = affinePaths.acquire(
-      'line|${key.z}/${key.x}/${key.y}|${layer.id}|$argb|$width'
-      '|${camera.zoom.round()}|${identityHashCode(layer.filter)}',
-      () {
-        final built = Path();
-        for (final line in buckets) {
-          if (!layer.matches(line.properties, camera.zoom)) continue;
-          final points = line.points;
-          if (points.length < 2) continue;
-          built.moveTo(points.first.x, points.first.y);
-          for (var i = 1; i < points.length; i++) {
-            built.lineTo(points[i].x, points[i].y);
-          }
-        }
-        return built;
-      },
-    );
-    canvas.save();
-    canvas.transform(affine.matrix);
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = width / affine.scale
-        ..strokeCap = cap
-        ..strokeJoin = join
-        ..isAntiAlias = width >= 1.0
-        ..color = ui.Color(argb),
-    );
-    canvas.restore();
-    return true;
-  }
-
-  /// 高 zoom 填充：瓦片局部 `Path` 缓存 + 每帧一次仿射。
-  ///
-  /// 返回 `false` 表示角点投影失败（瓦片跨地平线/球背），调用方回退逐顶点路径。
-  /// `Path` 坐标是瓦片 `[0,1]` 空间，与相机无关，所以能跨帧复用；每帧只投影
-  /// NW/NE/SW 三个角构造矩阵，CPU 成本与顶点数无关。
-  bool _paintTileFillsAffine(
-    Canvas canvas,
-    StyleLayer layer,
-    TileKey key,
-    List<MvtFillPolygon> buckets,
-    GeoProjector projector,
-    CameraState state,
-    int argb,
-  ) {
-    final nw = projector.project(_latLng(key, key.x, 0, 0), state);
-    final ne = projector.project(_latLng(key, key.x, 1, 0), state);
-    final sw = projector.project(_latLng(key, key.x, 0, 1), state);
-    if (nw == null || ne == null || sw == null) return false;
-
-    // 诊断口径与逐顶点路径保持一致（HUD 的 `draw ... v=`）。
-    for (final polygon in buckets) {
-      if (!layer.matches(polygon.properties, camera.zoom)) continue;
-      for (final ring in polygon.rings) {
-        _frameFillVertices += ring.length;
-      }
-    }
-
-    final path = affinePaths.acquire(
-      '${key.z}/${key.x}/${key.y}|${layer.id}|$argb|${camera.zoom.round()}'
-      '|${identityHashCode(layer.filter)}',
-      () {
-        final built = Path()..fillType = PathFillType.nonZero;
-        for (final polygon in buckets) {
-          if (!layer.matches(polygon.properties, camera.zoom)) continue;
-          for (final ring in polygon.rings) {
-            if (ring.length < 2) continue;
-            built.moveTo(ring.first.x, ring.first.y);
-            for (var i = 1; i < ring.length; i++) {
-              built.lineTo(ring[i].x, ring[i].y);
-            }
-            built.close();
-          }
-        }
-        return built;
-      },
-    );
-
-    // 列主序 4x4：tile `[0,1]²` → 屏幕。
-    final matrix = Float64List.fromList(<double>[
-      ne.x - nw.x, ne.y - nw.y, 0, 0, //
-      sw.x - nw.x, sw.y - nw.y, 0, 0, //
-      0, 0, 1, 0, //
-      nw.x, nw.y, 0, 1, //
-    ]);
-    canvas.save();
-    canvas.transform(matrix);
-    canvas.drawPath(path, Paint()..color = ui.Color(argb));
-    canvas.restore();
-    return true;
   }
 
   /// 把一个多边形的网格追加进 [_fillBatcher]。
@@ -1621,44 +1420,6 @@ class _MvtPainter extends CustomPainter {
       if (color == null || alpha <= 0 || width <= 0) return;
       final dash = _dashPattern(layer, ctx);
       final patternPx = dash == null ? null : [for (final v in dash) v * width];
-
-      // === B 路径：高 zoom 局部 Path + 仿射 ===
-      //
-      // 瓦片在屏幕上足够小时，线几何近似仿射：Path 只建一次（瓦片坐标），
-      // 每帧投影三个角、`canvas.transform` 复用。虚线不在此列——它要按屏幕
-      // 像素切分，缩放后相位会变。
-      if (dash == null &&
-          drawTiles.isNotEmpty &&
-          (flat || drawTiles.first.z >= _kAffineMinZoom)) {
-        var allProjectable = true;
-        for (final key in drawTiles) {
-          if (decoded[key]?.lines[sourceLayer] == null) continue;
-          if (_tileAffineFor(key, projector, state) == null) {
-            allProjectable = false;
-            break;
-          }
-        }
-        if (allProjectable) {
-          final argb = _argb(color, alpha);
-          for (final key in drawTiles) {
-            final buckets = decoded[key]?.lines[sourceLayer];
-            if (buckets == null) continue;
-            _paintTileLinesAffine(
-              canvas,
-              layer,
-              key,
-              buckets,
-              projector,
-              state,
-              argb,
-              width,
-              cap,
-              join,
-            );
-          }
-          return;
-        }
-      }
 
       // === 三角带路径（实线 + 够宽 + 常量样式）===
       //
