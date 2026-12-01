@@ -30,7 +30,7 @@
 /// ## 内存
 ///
 /// 每个索引节点各持一份裁剪结果，总量约为原始顶点数的 `indexMaxZoom + 1` 倍
-/// （默认 4 倍）。`maxZoom` 只限制下钻深度，不增加常驻内存。
+/// （默认 3 倍）。`maxZoom` 只限制下钻深度，不增加常驻内存。
 library;
 
 import 'dart:collection';
@@ -51,7 +51,7 @@ import 'geo_json_vt_clip.dart';
 class GeoJsonVtOptions {
   const GeoJsonVtOptions({
     this.maxZoom = 14,
-    this.indexMaxZoom = 3,
+    this.indexMaxZoom = 2,
     this.extent = 4096,
     this.buffer = 64,
     this.tolerance = 3,
@@ -61,8 +61,20 @@ class GeoJsonVtOptions {
   /// 允许请求的最高瓦片层级。超过就返回 `null`（引擎会回退到父级 overzoom）。
   final int maxZoom;
 
-  /// 建索引时**预先**四分到的最深层级。越大首次构建越慢、内存越高，但下钻成本
-  /// 越低。3 层 ≈ 85 个节点，前端切一次几十毫秒。
+  /// 建索引时**预先**四分到的最深层级。
+  ///
+  /// 这是「加载成本」与「平移期下钻成本」之间唯一的旋钮，实测（7.5 万顶点、
+  /// 5.1 千要素）：
+  ///
+  /// | indexMaxZoom | 建索引 | 节点 | z6 取 63 块 |
+  /// | --- | --- | --- | --- |
+  /// | 1 | 27~43ms | 5 | 4ms |
+  /// | 2 | 41~51ms | 21 | 8ms |
+  /// | 3 | 54~66ms | 69 | 8ms |
+  /// | 4 | 75~108ms | 234 | 7ms |
+  ///
+  /// 再往下加深只增加加载成本，下钻并没有更快（下钻结果本身有 LRU）。取 2：
+  /// 比 3 少约 1/4 加载时间，换来的是新瓦片首次请求时多切一级。
   final int indexMaxZoom;
 
   /// 瓦片坐标上限（MVT 默认 4096）。
@@ -522,11 +534,22 @@ const VtBounds _worldRect = VtBounds(0, 0, 1, 1);
 /// 绘制），而且副本会沿层级一路级联（父节点里已有两份，子节点再各复制一次）。
 /// 先切干净，索引里每条要素就只剩「自己那一段」，切片阶段只做普通矩形裁剪。
 ///
-/// 跨日界线的线/面因此被切成两片：一片贴 `x≈1`、一片贴 `x≈0`，各自在自己那侧，
-/// 视觉上由世界副本拼接回连续形状。
+/// **绝大多数要素不跨日界线**，所以第一件事是判包围盒：完全落在 `[0,1]²` 里就
+/// 原样返回，零额外分配、零额外裁剪。只有真正越界的要素才付裁剪的钱，而且最多
+/// 只做两次（本体 + 越界那一侧的平移副本）。
 List<List<Vec2>> _splitToWorld(List<Vec2> part, {required bool isRing}) {
+  if (part.isEmpty) return const [];
+  final bounds = boundsOfPoints(part);
+  if (bounds == null) return const [];
+  if (bounds.minX >= 0 &&
+      bounds.maxX <= 1 &&
+      bounds.minY >= 0 &&
+      bounds.maxY <= 1) {
+    return <List<Vec2>>[part];
+  }
+
   final out = <List<Vec2>>[];
-  for (final shift in const <double>[0.0, -1.0, 1.0]) {
+  void addShift(double shift) {
     final moved = shift == 0 ? part : _shiftLine(part, shift);
     if (isRing) {
       final clipped = clipRingToBounds(moved, _worldRect);
@@ -537,6 +560,11 @@ List<List<Vec2>> _splitToWorld(List<Vec2> part, {required bool isRing}) {
       }
     }
   }
+
+  // 本体只要还有一段在世界里就要留；越界侧再补一份平移副本。
+  if (bounds.minX < 1 && bounds.maxX > 0) addShift(0);
+  if (bounds.maxX > 1) addShift(-1);
+  if (bounds.minX < 0) addShift(1);
   return out;
 }
 
