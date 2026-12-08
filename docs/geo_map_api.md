@@ -12,6 +12,7 @@
 - [0. 这是什么](#0-这是什么)
 - [1. 快速开始](#1-快速开始)
 - [2. GeoMapController](#2-geomapcontroller)
+  - [2.4 语义化地图事件（MapLibre-style）](#24-语义化地图事件maplibre-style)
 - [3. 栅格瓦片源](#3-栅格瓦片源)
 - [4. 图层体系总览](#4-图层体系总览)
 - [5. 要素查询（queryRenderedFeatures）](#5-要素查询queryrenderedfeatures)
@@ -168,6 +169,85 @@ GeoMap(
 ```dart
 controller.zoomAround(LatLng(30.58, 114.30), 8.0); // 武汉天河机场
 ```
+
+### 2.4 语义化地图事件（MapLibre-style）
+
+`GeoMapController` 本身是 `ChangeNotifier`，所有相机变化都走 `notifyListeners()` 广播。
+但那是**无差分的泛通知**——`ListenableBuilder` 只知道「状态变了」，不知道「是缩放变了还是平移变了」，
+更没有 MapLibre `zoomstart` / `zoomend` 那种生命周期。2.4 这套事件总线在泛通知之上加一层语义化分派，
+**两者并存、互不干扰**：`ListenableBuilder` 照常重建 UI，事件总线给业务做监听（如「缩放级到 X 才显示某图层」）。
+
+#### 事件类型总览
+
+| `MapEventType` | 触发时机 | 携带的前后值 |
+| --- | --- | --- |
+| `moveStart` | 手势中中心**首次**开始变化 | — |
+| `move` | 中心变化（每帧） | `previousCenter`（缩放同时变时附 `previousZoom`） |
+| `moveEnd` | 手势（含惯性滑行）结束 | — |
+| `zoomStart` | 手势中缩放**首次**开始变化 | — |
+| `zoom` | 缩放级变化（每帧） | `previousZoom`（中心同时变时附 `previousCenter`） |
+| `zoomEnd` | 缩放手势结束 | — |
+| `click` | 点击命中地图 | `point`（屏幕坐标）+ `lngLat`（经纬度） |
+
+一个典型双指缩放的证据序列：`zoomStart → zoom → zoom → … → zoomEnd`，
+同时因锚点平移伴随 `moveStart → move → … → moveEnd`。**纯点击不会产生空的 start/end**——
+start 是懒触发的，只有相机真的变了才发。
+
+#### 订阅与取消
+
+```dart
+import 'package:geo_map/geo_map.dart';
+
+final controller = myMapController;
+
+// on：持续订阅。返回取消订阅闭包——闭包自己记住 handler，不必另存一份。
+final offZoom = controller.on(MapEventType.zoom, (e) {
+  debugPrint('缩放 ${e.previousZoom?.toStringAsFixed(2)} → ${e.zoom.toStringAsFixed(2)}');
+});
+
+// once：只触发一次，同样返回取消闭包。
+final offFirstClick = controller.once(MapEventType.click, (e) {
+  debugPrint('首次点击 ${e.lngLat}（屏幕 ${e.point}）');
+});
+
+// 生命周期：只在用户手势中配对出现；程序调用 move/zoomAround 只发 move/zoom。
+final offEnd = controller.on(MapEventType.zoomEnd, (e) {
+  debugPrint('停在 z=${e.zoom.toStringAsFixed(2)}，可在此做落定后的渲染/请求');
+});
+
+// 不再需要时（如 State.dispose）：逐个调返回的闭包即可。
+offZoom();
+offFirstClick();
+offEnd();
+```
+
+> **与 MapLibre 的差异**：MapLibre 的 `off(type, handler)` 要求宿主自己保存 handler 引用；
+> 这里 `on`/`once` 直接返回**取消订阅闭包**，避免漏 off 造成的泄漏。单点 handler 抛异常会被
+> 隔离（`FlutterError.reportError`）并继续派发给其他 handler，不会拖垮地图主循环。
+
+#### 事件对象 `MapEvent`
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | `MapEventType` | 事件类型 |
+| `center` | `LatLng` | 事件发出时的相机中心 |
+| `zoom` | `double` | 事件发出时的缩放级 |
+| `previousCenter` | `LatLng?` | 变化前中心——仅 `move` + 缩放伴随平移时有值 |
+| `previousZoom` | `double?` | 变化前缩放——仅 `zoom` + 平移伴随缩放时有值 |
+| `point` | `Offset?` | 屏幕坐标——仅 `click` 有值 |
+| `lngLat` | `LatLng?` | 命中经纬度——仅 `click` 有值 |
+| `timestamp` | `DateTime` | 事件产生时刻 |
+
+#### 覆盖所有相机来源
+
+`move()` 是唯一的相机写入口，因此 diff 派发对**所有来源一致生效**：
+
+- **用户手势**（拖动 / 双指缩放 / 双击 / 滚轮）：带完整 `start`/`end`，惯性滑行期间持续发 `move`，
+  `moveEnd` 落在滑行停止那一刻（与 MapLibre `dragend` 语义一致）。
+- **程序调用**（`move` / `zoomAround` / `jumpTo` / `easeTo` / `flyTo`）：只发 `move`/`zoom`
+  逐帧事件，**不发** `start`/`end`——这点与 MapLibre 一致（程序设相机不产生用户手势事件）。
+
+完整可运行示例见 `globe_lab` 的 **语义化地图事件**（`lib/lab/examples/map_events_example.dart`）。
 
 ---
 

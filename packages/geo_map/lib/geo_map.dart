@@ -8,6 +8,8 @@
 library;
 
 export 'src/camera/geo_map_controller.dart';
+// MapLibre-style semantic map events (on/once + zoom/move/click lifecycle).
+export 'src/camera/map_events.dart';
 // T5d: the single flat/globe predicate + unified overlay projection branch.
 export 'src/camera/projection_mode.dart'
     show isFlatProjection, projectMapPoint;

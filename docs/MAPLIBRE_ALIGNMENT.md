@@ -61,6 +61,17 @@
 | 图标 SDF 着色 | `icon-color` 对 SDF 图集染色 | `symbol_style.dart`（取色）+ `symbol_painter.dart:175`（`srcIn` 滤镜） |
 | 跨 tile 去重（`cross_tile_symbol_index`） | `crossTileKey` 跨瓦片合并 | core `symbol_placement.dart` + `mvt_vector_layer.dart:718` |
 
+## 语义化地图事件 ✅
+
+| MapLibre | geo_map 对应 | 备注 |
+| --- | --- | --- |
+| `map.on(type, handler)` / `map.off(type, handler)` | `GeoMapController.on(type, handler)` / `once()` | `on`/`once` 返回**取消订阅闭包**，宿主不必另存 handler；详见 API 文档 §2.4 |
+| `move` / `movestart` / `moveend` | `MapEventType.move` / `moveStart` / `moveEnd` | `move()` 前后值 diff 自动派发；`start`/`end` 懒触发，纯点击不产生空生命周期 |
+| `zoom` / `zoomstart` / `zoomend` | `MapEventType.zoom` / `zoomStart` / `zoomEnd` | 手势中首次改 zoom 才发 `zoomStart`；锚点缩放伴随的平移同时发 move 族 |
+| `click` 事件（`point` / `lngLat`） | `MapEventType.click` + `MapEvent.point/lngLat` | 与既有 `GeoMap.onTap` 并存（后者只给经纬度） |
+| 惯性滑行期间持续 move、`dragend` 在滑行停止 | fling tick 发 `move`，`moveEnd` 在 `_stopFling` 收尾 | 与 `dragend` 语义一致 |
+| 程序 `setCamera`/`easeTo` 不产生用户手势事件 | 程序调 `move`/`zoomAround` 只发 `move`/`zoom`，不发 `start`/`end` | 同 MapLibre，用户手势与程序设相机分道 |
+
 ## 要素查询 ✅
 
 | MapLibre | geo_map 对应 | 备注 |

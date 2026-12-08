@@ -79,16 +79,45 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay>
 
   @override
   void dispose() {
+    if (_gestureOpen) {
+      widget.controller.endInteraction();
+      _gestureOpen = false;
+    }
     _stopFling();
     _flingTicker?.dispose();
     super.dispose();
   }
 
+  /// 手势事务是否由本 overlay 打开（onScaleStart 打开）。
+  ///
+  /// 关闭时机是 onScaleEnd 之后、且 fling 惯性也停了（见 _closeGestureIfIdle）。
+  /// 这样 moveEnd 落在滑行结束那一刻，而不是手指抬起那一刻——与 MapLibre
+  /// 的 dragend 语义一致。
+  bool _gestureOpen = false;
+
+  /// 惯性是否正在滑行。`_flingTicker` 复用后永不为 null，不能用它判断。
+  bool _flinging = false;
+
+  void _closeGestureIfIdle() {
+    if (_gestureOpen && !_flinging) {
+      widget.controller.endInteraction();
+      _gestureOpen = false;
+    }
+  }
+
   void _onPointerDown(PointerDownEvent e) {
+    // 第二根手指加入 pinch：onScaleStart 不会重发，绝不能在这里关手势，
+    // 否则双指缩放中途事件就断了。
+    final isSecondFinger = _tapPointer != null;
     _stopFling();
+    // 只有「新一轮的第一根手指」才收掉上一轮遗留手势（如惯性中被打断）。
+    if (!isSecondFinger && _gestureOpen) {
+      widget.controller.endInteraction();
+      _gestureOpen = false;
+    }
     // 自动旋转要避让手势：按下即暂停，松手后延迟恢复。
     widget.controller.noteUserInteraction();
-    if (_tapPointer != null) {
+    if (isSecondFinger) {
       // A second finger means a pinch, not a tap/fling.
       _tapPointer = null;
       _tapStart = null;
@@ -123,13 +152,19 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay>
       _lastTapPos = null;
       _lastTapAt = null;
       final nextZoom = (widget.controller.zoom + 1).clamp(_minZoom, _maxZoom);
+      // 双击缩放也算一次完整手势生命周期。
+      widget.controller.beginInteraction();
       widget.controller.zoomAround(e.localPosition, nextZoom);
+      widget.controller.endInteraction();
       return;
     }
     _lastTapAt = now;
 
     final point = widget.controller.delegate.unproject(e.localPosition);
-    if (point != null) widget.onTap?.call(point);
+    if (point != null) {
+      widget.onTap?.call(point);
+      widget.controller.emitClick(point: e.localPosition, lngLat: point);
+    }
   }
 
   void _onPointerCancel(PointerCancelEvent e) {
@@ -154,6 +189,7 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay>
     _flingDir = velocity / speed; // 单位向量；speed 已过 shouldStart 保证 > 0
     _flingV0 = _flingCurve.clampVelocity(speed);
     _flingApplied = 0;
+    _flinging = true; // 惯性延续手势：moveEnd 等 _stopFling 才发
     PerfMetrics.interacting = true; // 惯性滑行也算"拖动中"
     _flingTicker ??= createTicker(_onFlingTick);
     _flingTicker!.start();
@@ -169,6 +205,7 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay>
 
     if (_flingCurve.velocityAt(_flingV0, t) < _flingCurve.stopVelocity) {
       _stopFling();
+      _closeGestureIfIdle(); // 滑行结束 → 收尾 moveEnd
     }
   }
 
@@ -176,6 +213,7 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay>
     final ticker = _flingTicker;
     if (ticker != null && ticker.isActive) ticker.stop();
     _flingApplied = 0;
+    _flinging = false;
     PerfMetrics.interacting = false;
   }
 
@@ -187,7 +225,10 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay>
     final next =
         (widget.controller.zoom + math.log(factor) / math.ln2)
             .clamp(_minZoom, _maxZoom);
+    // 滚轮缩放：每次滚动视为一次完整缩放生命周期。
+    widget.controller.beginInteraction();
     widget.controller.zoomAround(event.localPosition, next);
+    widget.controller.endInteraction();
   }
 
   @override
@@ -207,12 +248,20 @@ class _GlobeGestureOverlayState extends State<GlobeGestureOverlay>
           _multiPointer = details.pointerCount >= 2;
           _lastScale = 1;
           _lastFocal = details.localFocalPoint;
+          // 打开手势事务；start 事件懒触发（等 move 真改了相机才发）。
+          widget.controller.beginInteraction();
+          _gestureOpen = true;
         },
         onScaleUpdate: _onScaleUpdate,
         // 惯性的唯一入口。
         onScaleEnd: (details) {
-          if (_multiPointer) return; // 双指缩放收尾不甩惯性
+          // 无惯性（双指缩放 / 静止松手）直接收尾；有惯性则等 _stopFling。
+          if (_multiPointer) {
+            _closeGestureIfIdle();
+            return;
+          }
           _startFling(details.velocity.pixelsPerSecond);
+          _closeGestureIfIdle(); // 惯性没启动 → 立即收尾；启动了 → 留到滑行结束
         },
         child: const SizedBox.expand(),
       ),
