@@ -56,6 +56,8 @@ class GeoJsonVtOptions {
     this.buffer = 64,
     this.fillBuffer = 4,
     this.tolerance = 3,
+    this.minLength = 0,
+    this.minArea = 0,
     this.maxCachedTiles = 512,
   });
 
@@ -103,6 +105,23 @@ class GeoJsonVtOptions {
   /// 所以这个值在屏幕上是**近似恒定**的亚像素量，不需要随 z 缩放。
   final double tolerance;
 
+  /// 输出时丢弃折线的**最小长度**（tile units）。`0` = 不丢弃。
+  ///
+  /// 下钻到 z > indexMaxZoom 时几何会被重新裁剪，原来横跨整块瓦片的线可能变成
+  /// 只占几个 tile units 的短片段。若不加长度下限，这些片段仍会被保留；但若
+  /// 误用 [tolerance]（默认 3）做阈值，正常大小的边界线在深钻后会被误杀。
+  /// 建议取与 [tolerance] 同量级但明显更小的值（如 `tolerance * 0.3`），
+  /// 或直接设为 `0` 交给 MVT 解码侧的 `minLength` 做 LOD 丢弃。
+  final double minLength;
+
+  /// 输出时丢弃环的**最小面积**（tile² units）。`0` = 不丢弃。
+  ///
+  /// 同理，下钻裁剪后多边形环的面积会缩小。[tolerance] 是**长度**单位
+  /// （tile units），不能当面积阈值用（单位是 tile²，差一个数量级）。
+  /// 建议取 `tolerance * 0.3` 的平方（≈ `0.9 * tolerance²` 的线性比例），
+  /// 或设为 `0` 交给 MVT 解码侧的 `minArea` 做 LOD 丢弃。
+  final double minArea;
+
   /// 生成的下钻瓦片缓存上限。超过按 LRU 淘汰。
   final int maxCachedTiles;
 
@@ -113,6 +132,8 @@ class GeoJsonVtOptions {
     int? buffer,
     int? fillBuffer,
     double? tolerance,
+    double? minLength,
+    double? minArea,
     int? maxCachedTiles,
   }) =>
       GeoJsonVtOptions(
@@ -122,12 +143,15 @@ class GeoJsonVtOptions {
         buffer: buffer ?? this.buffer,
         fillBuffer: fillBuffer ?? this.fillBuffer,
         tolerance: tolerance ?? this.tolerance,
+        minLength: minLength ?? this.minLength,
+        minArea: minArea ?? this.minArea,
         maxCachedTiles: maxCachedTiles ?? this.maxCachedTiles,
       );
 
   @override
   String toString() => 'GeoJsonVtOptions(index≤$indexMaxZoom, max≤$maxZoom, '
-      'extent=$extent, buffer=$buffer/$fillBuffer, tol=$tolerance)';
+      'extent=$extent, buffer=$buffer/$fillBuffer, tol=$tolerance, '
+      'minLen=$minLength, minArea=$minArea)';
 
   @override
   bool operator ==(Object other) =>
@@ -138,6 +162,8 @@ class GeoJsonVtOptions {
       other.buffer == buffer &&
       other.fillBuffer == fillBuffer &&
       other.tolerance == tolerance &&
+      other.minLength == minLength &&
+      other.minArea == minArea &&
       other.maxCachedTiles == maxCachedTiles;
 
   @override
@@ -148,6 +174,8 @@ class GeoJsonVtOptions {
         buffer,
         fillBuffer,
         tolerance,
+        minLength,
+        minArea,
         maxCachedTiles,
       );
 }
@@ -374,10 +402,17 @@ class GeoJsonVtIndex {
   }
 
   /// 节点 → 输出瓦片：换算到瓦片单位、按 zoom 简化、丢掉退化要素。
+  ///
+  /// 简化容差用 [GeoJsonVtOptions.tolerance]（长度单位），退化阈值用
+  /// [GeoJsonVtOptions.minLength] / [GeoJsonVtOptions.minArea]（独立参数）。
+  /// 原先把 [GeoJsonVtOptions.tolerance] 同时当面积阈值用是 bug：单位差一个
+  /// 量级（tile units vs tile²），下钻裁剪后的短线/小环会被误杀。
   VtTile _wrap(_Node node) {
     final size = 1.0 / (1 << node.z);
     final k = options.extent / size;
     final tol = options.tolerance;
+    final minLength = options.minLength;
+    final minArea = options.minArea;
     final originX = node.x * size;
     final originY = node.y * size;
 
@@ -396,7 +431,7 @@ class GeoJsonVtIndex {
             final mapped = <Vec2>[for (final p in line) toTile(p)];
             final simplified = simplifyPolyline(mapped, tol);
             if (simplified.length < 2) continue;
-            if (polylineLength(simplified) < tol) continue;
+            if (minLength > 0 && polylineLength(simplified) < minLength) continue;
             geometry.add(simplified);
           }
         case VtGeomKind.polygon:
@@ -404,7 +439,7 @@ class GeoJsonVtIndex {
             final mapped = <Vec2>[for (final p in ring) toTile(p)];
             final simplified = simplifyRing(mapped, tol);
             if (simplified.length < 4) continue;
-            if (ringIsTiny(simplified, tol)) continue;
+            if (minArea > 0 && ringIsTiny(simplified, minArea)) continue;
             geometry.add(simplified);
           }
       }
