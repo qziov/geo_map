@@ -11,9 +11,12 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:geo_map_core/geo_map_core.dart' show visibleWorldCopies;
 import 'package:latlong2/latlong.dart';
 
 import '../camera/projection_mode.dart' show isFlatProjection;
+import '../vendor/flutter_map_camera/flat_projection_delegate.dart'
+    show FlatProjectionDelegate;
 import '../diagnostics/perf_metrics.dart' show PerfMetrics;
 import '../diagnostics/resource_ledger.dart';
 import '../vendor/flutter_map_camera/flutter_map_camera.dart'
@@ -79,9 +82,16 @@ void paintImageOverlay(
   if (!flat && radius <= 0) return;
 
   // Plane + Mercator-rendered image: the bounds corners project to an
-  // axis-aligned rect, so a single affine blit is exact. Use `project()`
-  // (not `projectClamped`): the latter unwraps longitudes and collapses a
+  // axis-aligned rect, so an affine blit is exact. Use `project()` (not
+  // `projectClamped`): the latter unwraps longitudes and collapses a
   // global -180..180 rect to zero width.
+  //
+  // World copies: `camera.project()` never wraps longitude, so a single blit
+  // paints only the copy nearest the camera. Bottom layers (raster tiles via
+  // `AffineGeometry.worldCopies`, vectors via `visibleWorldCopies`) repeat on
+  // the flat map; images must do the same or a global overlay disappears once
+  // the camera pans past the seam. Derive the visible copy range from the
+  // projected screen rect, mirroring MapLibre's `renderWorldCopies`.
   if (flat && mercatorSampling) {
     final tl = camera.project(LatLng(bounds.north, bounds.west));
     final br = camera.project(LatLng(bounds.south, bounds.east));
@@ -95,15 +105,29 @@ void paintImageOverlay(
       image.width.toDouble(),
       image.height.toDouble(),
     );
-    canvas.drawImageRect(
-      image,
-      src,
-      dst,
-      ui.Paint()
-        ..filterQuality = ui.FilterQuality.medium
-        ..colorFilter = colorFilter
-        ..color = ui.Color.fromRGBO(255, 255, 255, opacity),
+    final paint = ui.Paint()
+      ..filterQuality = ui.FilterQuality.medium
+      ..colorFilter = colorFilter
+      ..color = ui.Color.fromRGBO(255, 255, 255, opacity);
+
+    final delegate = camera.projectionDelegate;
+    final double worldSize = delegate is FlatProjectionDelegate
+        ? delegate.worldSize
+        : 256 * math.pow(2, camera.zoom) as double;
+    final (k0, k1) = visibleWorldCopies(
+      baseX: dst.left,
+      spanPx: dst.width,
+      worldSize: worldSize,
+      viewportWidth: size.width,
     );
+    for (var k = k0; k <= k1; k++) {
+      canvas.drawImageRect(
+        image,
+        src,
+        dst.translate(k * worldSize, 0),
+        paint,
+      );
+    }
     return;
   }
 

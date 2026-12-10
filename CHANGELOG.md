@@ -2,6 +2,78 @@
 
 ## 0.2.1 (unreleased)
 
+### Fixed — TextPainter 缓存：浮点离散化 + LRU 扩容 + 命中率统计（2026-12-10）
+
+`_LabelCache` 的缓存 Key 直接拼接 `opacity`/`haloWidth` 原始 double——上游样式
+经 zoom 插值表达式计算时，`0.8000001 → 0.8000002` 的浮点抖动会让**同一标签每帧
+都是新 Key**，缓存完全失效（实测 6 秒 `created=16279` vs 屏内 `live=284`）。
+
+- Key 中 `opacity`/`haloWidth` 统一 `toStringAsFixed(2)` 离散化：视觉语义不变
+  （2 位小数以下的透明度差异不可见），但消除了插值抖动带来的无意义 miss。
+- LRU 容量 600 → 1200：风场/机场等图层常有数百种「文本 × 颜色 × 字号」组合，
+  临界容量会导致刚创建的 painter 被立即淘汰再重建。内存代价约 1~2 MB。
+- 新增命中率统计（`_totalQueries/_hits/_misses`，每 3000 次查询打印一行，
+  `clear()` 时复位）：调优期可肉眼验证缓存是否真在生效，**发布前应移除打印**。
+
+### Added — `GeoMap` 外层 RepaintBoundary（2026-12-10）
+
+`GeoMap.build` 最外层包一个 `RepaintBoundary`：地图的重绘不再拖累宿主 UI 树
+（工具栏、面板等兄弟子树），宿主 UI 变化也不反向触发地图重建。对每个图层单独
+包裹无效——地图的 paint 本来就集中在 GeoMap 这一层，包在根部一次即够。
+
+### Fixed — 视锥剔除：globe 平移期跳过屏外要素的球面投影（2026-12-10）
+
+`StyleVectorLayer`（GeoJSON features）每帧对每个特征执行**逐顶点球面三角投影**
++ 大圆细分 + 地平线裁剪，这是 paint 的真正热点。新增「地理包围盒 vs 视锥窗口」
+测试，不满足时整条 `continue`，避免昂贵计算。
+
+- 工具函数：
+  - `_featureBBoxCache = Expando<_GeoBBox>()`：以 feature 为 key 缓存其经纬 bbox，
+    跨 painter 实例复用，feature 被 GC 时条目自动清理。
+  - `_lngIntersectsWindow(bbox, view)` / `_insideCullLat/Lng()`：经度侧用"3 个世界
+    副本"技术规避 180° 接缝，纬度直接比较。
+- 视锥窗口：使用 `projector.approximateVisibleBounds(state, marginPx)`，与
+  `TileSelector` 同一套接口（globe 采样视口角点、flat 直接经纬换算），
+  **不用** `camera.visibleBounds`——它在 globe delegate 模式返回全地球（显式禁用 culling）。
+- 插入点：
+  1. symbol 层：在 `projector.project()` 前跳过点要素（跳过投影 + 符号解析 + 碰撞）；
+  2. fill/line 层：在 `_pathsFor()` 前跳过多边形/线段（跳过逐顶点投影 + 细分 + 裁剪）。
+- 余量：0.5 屏（`max(size.width, size.height) * 0.5`），边缘要素预绘不闪现。
+- 成本：窗口每帧重算一次（~10 次三角，可忽略），bbox 查 Expando O(1)。
+- OHOS 预期收益：远半球 / 远距离平移期 `symbol_paint` / `fill_path_build` 显著下降，
+  fps 提升幅度取决于要素密度（稀疏场景收益小，密集场景收益大）。待实测验证。
+
+### Fixed — 交互期 overzoom：拖动 fps 31→66（2026-12-09）
+
+对齐 MapLibre `overscaledZ`：相机拖动/缩放期间，栅格层与 MVT 层都主动把
+`dataZoom` 下压 `TileEngine.interactionZoomBias` 级，停下 120ms 后恢复细节。
+
+- 根因有两处：
+  1. `TileScheduler.noteCameraChange/canRequest` 的 120ms 去抖**写了但从未被调用**，
+     相机每次移动都立即派发瓦片请求；
+  2. `TileLayer.paint` 每帧为每张可见瓦片重算 `projectMesh` 并新建 `ui.Vertices`，
+     MVT 层同样在交互期按完整 `desiredZ` 解码/绘制。
+- 修法：
+  - `GeoMap` 每次相机变化调用 `TileEngine.noteCameraChange(interacting: true)`；
+    `_pump()` 在交互期暂停派发，`Timer(debounceMillis)` 到期后统一放行。
+  - `TileEngine.cameraInteracting` + `interactionZoomBias`（默认 2）作为跨层开关；
+    栅格 `tile_layer.dart` 与 `mvt_vector_layer.dart` 据此下压 `desiredZ`。
+  - 配置入口是 `GeoMapOptions.interactionOverzoomBias`（类似 `showFps`），
+    库默认 1；App 侧由 `AppConfig.interactionOverzoomBias` 注入 2，支持
+    `--dart-define=MAP_INTERACTION_OVERZOOM_BIAS=0|1|2|3`。
+    `GeoMap` 在 `initState`/`didUpdateWidget` 把该值同步给
+    `TileEngine.interactionZoomBias`，供 MVT 层读取。
+- OHOS 实测（1000 点 / 5s 连续平移，profile）：
+
+  | 版本 | fps | jank | buildAvg | mesh | decode |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | 修复前 | 31.3 | 81% | 21.5ms | 11.8ms | 189 |
+  | bias=1 | 38.2 | 65% | 14.7ms | 6.5ms | 94 |
+  | bias=2（默认） | **66.3** | **32%** | **7.5ms** | **3.4ms** | **57** |
+
+- 视觉代价：拖动过程中地图变糊，松手 120ms 后恢复；`bias=0` 可完全关闭。
+- 注意：`subdivMin/subdivPx` 下调对 mesh 无收益，已回退，勿再走这条。
+
 ### Added — `GeoJsonLayer`：两种预设由调用方选（2026-12-01）
 
 一个枚举切换「完美视觉 / 高速加载」，同一份 `features`、同一套 `StyleSpec`：

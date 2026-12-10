@@ -342,8 +342,33 @@ class PerfMetrics {
     return w == null ? 0 : w.count(_now());
   }
 
+  /// 探针测到的 paint 样本数（2s 窗口内）；没有样本返回 0。
+  static int probePaintCount(String label) {
+    final w = _probePaint[label];
+    return w == null ? 0 : w.count(_now());
+  }
+
   /// 已注册的探针标签（按插入顺序），报表按它渲染。
   static Iterable<String> get probeLabels => _probeLayout.keys;
+
+  /// layout 与 paint 两个窗口的**标签并集**（按插入顺序、去重）。
+  ///
+  /// MVT 的 fill / line / symbol / bg / clip 只用 paint 探针
+  /// （`recordProbePaint`），从不写 layout 窗口；若报表只读 [probeLabels]
+  /// （= layout keys），这些 label 会整个漏掉——那正是"probes 里只有
+  /// map/tiles/mvt、却看不到 fill/line/symbol"的原因。报表要按三段拆耗时，
+  /// 必须用这个并集。
+  static Iterable<String> get allProbeLabels {
+    final seen = <String>{};
+    final labels = <String>[];
+    for (final l in _probeLayout.keys) {
+      if (seen.add(l)) labels.add(l);
+    }
+    for (final l in _probePaint.keys) {
+      if (seen.add(l)) labels.add(l);
+    }
+    return labels;
+  }
 
   // --- 本帧实际绘制量 ----------------------------------------------------
   //

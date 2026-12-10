@@ -29,6 +29,106 @@ import 'symbol_painter.dart';
 import '../query/geo_feature_registry.dart';
 import 'symbol_style.dart';
 
+/// Feature 的地理包围盒（经度不 unwrap，保持原始 [-180,180]）。
+///
+/// 跨 180° 的要素原始经度会接近满圈（min≈-180、max≈180），相交测试时它的
+/// 三个世界副本仍正确覆盖其真实张角，只是"永远不被经度剔除"——安全方向
+/// （宁可不剔，不可错剔）。绝大多数非跨界要素不受影响。
+typedef _GeoBBox = ({double minLat, double maxLat, double minLng, double maxLng});
+
+/// 以 feature 对象为 key 缓存其地理 bbox。
+///
+/// `_StyleVectorPainter` 每帧重建，但 feature 身份稳定（registry 的
+/// `sourcesView` / declarative 的 `features` 都不在相机移动时重建），所以
+/// Expando 让 bbox 跨帧复用、跨 painter 实例共享，feature 被 GC 时条目自动
+/// 消失，无需手动清理。
+final _featureBBoxCache = Expando<_GeoBBox>();
+
+_GeoBBox _geoBBoxOf(GeoJsonFeature feature) {
+  final cached = _featureBBoxCache[feature];
+  if (cached != null) return cached;
+
+  var minLat = 90.0;
+  var maxLat = -90.0;
+  var minLng = 180.0;
+  var maxLng = -180.0;
+  void visit(LatLng p) {
+    if (p.latitude < minLat) minLat = p.latitude;
+    if (p.latitude > maxLat) maxLat = p.latitude;
+    if (p.longitude < minLng) minLng = p.longitude;
+    if (p.longitude > maxLng) maxLng = p.longitude;
+  }
+
+  final g = feature.geometry;
+  if (g is PointGeometry) {
+    visit(g.point);
+  } else if (g is LineStringGeometry) {
+    for (final p in g.points) visit(p);
+  } else if (g is PolygonGeometry) {
+    for (final ring in g.rings) {
+      for (final p in ring) visit(p);
+    }
+  } else if (g is MultiLineStringGeometry) {
+    for (final line in g.lines) {
+      for (final p in line) visit(p);
+    }
+  } else if (g is MultiPolygonGeometry) {
+    for (final poly in g.polygons) {
+      for (final ring in poly) {
+        for (final p in ring) visit(p);
+      }
+    }
+  }
+
+  final bbox = (
+    minLat: minLat,
+    maxLat: maxLat,
+    minLng: minLng,
+    maxLng: maxLng,
+  );
+  _featureBBoxCache[feature] = bbox;
+  return bbox;
+}
+
+// —— 视锥剔除窗口测试 ------------------------------------------------------
+//
+// 窗口来自 [GeoProjector.approximateVisibleBounds]：`south`/`north` 是绝对
+// 纬度，`west`/`east` 是**以相机中心为基准、未 wrap 的经度**（flat 模式下
+// 跨 180° 时 east 可能 >180 / west 可能 < -180，globe 极点情形是 [-180,180]）。
+// feature 的原始经纬度是绝对值 [-180,180]，所以经度侧必须做跨接缝的副本测试。
+
+/// 绝对纬度与窗口纬度相交（纬度无 wrap，直接比）。
+bool _insideCullLat(double lat, GeoBounds view) =>
+    lat >= view.south && lat <= view.north;
+
+/// 单个绝对经度是否落入 camera-relative 的 [view.west, view.east]。
+///
+/// 用"该经度的 3 个世界副本（±360）vs 窗口"规避 180° 接缝：窗口本身在相机
+/// 附近、不跨接缝，把点的原始经度平移后逐个测，任一命中即视为可见。
+bool _insideCullLng(double lng, GeoBounds view) {
+  for (final shift in const [-360.0, 0.0, 360.0]) {
+    final x = lng + shift;
+    if (x >= view.west && x <= view.east) return true;
+  }
+  return false;
+}
+
+/// feature 的地理 bbox 是否与窗口相交。
+///
+/// 跨 180° 的要素原始经度接近满圈（min≈-180、max≈180），它的三个世界副本
+/// 恒覆盖相机相对窗口，于是"永远不被经度剔除"——安全方向（宁可不剔，不可错
+/// 剔），绝大多数非跨界要素不受影响。
+bool _lngIntersectsWindow(_GeoBBox bbox, GeoBounds view) {
+  final fmin = bbox.minLng;
+  final fmax = bbox.maxLng;
+  for (final shift in const [-360.0, 0.0, 360.0]) {
+    final lo = fmin + shift;
+    final hi = fmax + shift;
+    if (hi >= view.west && lo <= view.east) return true;
+  }
+  return false;
+}
+
 class StyleVectorLayer extends StatelessWidget {
   const StyleVectorLayer({
     super.key,
@@ -193,6 +293,14 @@ class _StyleVectorPainter extends CustomPainter {
       size: ViewportSize(size.width, size.height),
     );
 
+    // 视锥剔除窗口：与 tile selector 同一套 [GeoProjector.approximateVisibleBounds]
+    //（globe 采样视口角点、flat 直接经纬换算），比逐要素投影便宜两个数量级。
+    // 留 0.5 屏余量：平移时边缘要素已预绘、不闪现；远半球 / 屏外远处的要素整条
+    // 跳过 _pathsFor 的逐顶点 project（globe 每顶点一次球面三角）+ 大圆细分 +
+    // 地平线裁剪——globe 路径的真正热点。窗口每帧重算一次（~10 次三角，可忽略）。
+    final cullMargin = math.max(size.width, size.height) * 0.5;
+    final view = projector.approximateVisibleBounds(state, cullMargin);
+
     final clip = projector.clipCircle(state);
     if (clip != null) {
       canvas.save();
@@ -227,6 +335,13 @@ class _StyleVectorPainter extends CustomPainter {
           if (!layer.matches(feature.properties, camera.zoom)) continue;
           final geometry = feature.geometry;
           if (geometry is! PointGeometry) continue;
+          // 视锥剔除：点在视口（含余量）外时整条跳过投影 + 符号解析 + 碰撞，
+          // 与 MapLibre `symbol_projection.cpp` 的 isVisible(anchor) 同思路。
+          final pt = geometry.point;
+          if (!(_insideCullLat(pt.latitude, view) &&
+              _insideCullLng(pt.longitude, view))) {
+            continue;
+          }
           final anchor = projector.project(geometry.point, state);
           if (anchor == null) continue;
           final ctx = ExpressionContext(
@@ -272,6 +387,15 @@ class _StyleVectorPainter extends CustomPainter {
           : (sources![layer.source] ?? const <GeoJsonFeature>[]);
       for (final feature in layerFeatures) {
         if (!layer.matches(feature.properties, camera.zoom)) continue;
+        // 视锥剔除：要素地理 bbox 与窗口（含 0.5 屏余量）不相交时整条跳过
+        // _pathsFor——globe 下那是逐顶点球面投影 + 大圆细分 + 地平线裁剪，
+        // 是 paint 的真正热点。bbox 由 Expando 跨帧缓存，命中即 O(1)。
+        final bbox = _geoBBoxOf(feature);
+        if (!(bbox.maxLat >= view.south &&
+            bbox.minLat <= view.north &&
+            _lngIntersectsWindow(bbox, view))) {
+          continue;
+        }
         final paths = _pathsFor(feature.geometry, projector, state, flat);
         if (paths == null) continue;
         final ctx = ExpressionContext(

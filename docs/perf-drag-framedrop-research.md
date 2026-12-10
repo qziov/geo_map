@@ -143,6 +143,30 @@
 
 ---
 
+## 6.1 已落地：交互期 overzoom（2026-12-09）
+
+先落地的是最便宜的一刀，不是 E/F 的几何重写：
+
+- `GeoMap` 每次相机变化 → `TileEngine.noteCameraChange(interacting: true)`，
+  让原本写了却没人调用的 120ms 去抖真正生效；
+- 交互期 `TileEngine.cameraInteracting = true`，栅格与 MVT 都把 `desiredZ`
+  下压 `GeoMapOptions.interactionOverzoomBias` 级（库默认 1，App 注入 2），
+  瓦片数约降到 `1/4^bias`；
+- 停下 120ms 后清标记、放行队列、回到完整细节。
+
+OHOS 实测（5s 连续平移，profile）：
+
+| 版本 | fps | jank | buildAvg | mesh | decode |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 修复前 | 31.3 | 81% | 21.5ms | 11.8ms | 189 |
+| bias=1 | 38.2 | 65% | 14.7ms | 6.5ms | 94 |
+| bias=2（默认） | **66.3** | **32%** | **7.5ms** | **3.4ms** | **57** |
+
+结论：**先降数据量，再谈保留几何**。E/F 仍可做，但收益最大的第一步已经被
+overzoom 吃掉；`subdivMin/subdivPx` 下调对 mesh 无效（实测反升），不要重复。
+
+---
+
 ## 7. 参考
 
 - 本地源码：`geo_map`（`packages/geo_map`, `packages/geo_map_core`）、`maplibre-native`（`src/mln/renderer`, `src/mln/tile`, `src/mln/text`, `src/mln/actor`），`maplibre-gl-js-main`（`src/render`, `src/tile`, `src/symbol`）。

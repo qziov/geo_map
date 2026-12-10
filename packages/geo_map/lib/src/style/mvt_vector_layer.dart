@@ -42,6 +42,7 @@ import '../camera/projection_mode.dart' show isFlatProjection;
 import '../diagnostics/perf_metrics.dart' show PerfMetrics;
 import '../diagnostics/perf_probe.dart' show PerfProbe;
 import '../diagnostics/resource_ledger.dart';
+import '../engine/tile_engine.dart' show TileEngine;
 import 'mvt_decode_pool.dart';
 import 'mvt_tile_store.dart';
 import '../globe/tile_source.dart' show HttpTileSource;
@@ -518,7 +519,12 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
       size: ViewportSize(camera.nonRotatedSize.x, camera.nonRotatedSize.y),
     );
 
-    final desiredZ = TileSelector.coveringZoomLevel(state);
+    final rawDesiredZ = TileSelector.coveringZoomLevel(state);
+    // 与栅格层同步：交互期降数据层级，减少 MVT 解码/绘制量；停下后自动恢复。
+    final desiredZ = TileEngine.cameraInteracting
+        ? math.max(
+            widget.source.minZoom, rawDesiredZ - TileEngine.interactionZoomBias)
+        : rawDesiredZ;
     final selection = _selectionCache.select(
       projector: projector,
       camera: state,

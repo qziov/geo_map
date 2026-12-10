@@ -397,22 +397,38 @@ class SymbolPainter {
 class _LabelCache {
   final LinkedHashMap<String, TextPainter> _painters = LinkedHashMap();
   final LinkedHashMap<String, TextPainter> _haloPainters = LinkedHashMap();
-
-  /// 本帧被淘汰、但要等绘制结束才能销毁的 painter。
-  ///
-  /// `paint()` 是「先全部 `_prepare`（插入缓存）、再 `_draw`」。一帧符号数超过
-  /// [_max] 时，LRU 会把**前面刚准备、马上要画**的 painter 淘汰掉；旧实现当场
-  /// `dispose()`，`_draw` 再碰它就是 `!debugDisposed` 断言（天气图层叠加后
-  /// 每帧刷屏）。淘汰只出队、帧末统一释放，顺序就安全了。
   final List<({TextPainter painter, String site})> _pendingDispose = [];
 
-  static const int _max = 600;
+  // 👇 命中率统计计数器
+  int _totalQueries = 0;
+  int _hits = 0;
+  int _misses = 0;
+
+  static const int _max = 1200; // 从 600 提升到 1200
+
+  /// 离散化透明度：消除浮点抖动导致的缓存 Miss（zoom 插值计算 opacity 时的典型问题）
+  static String _stableOpacity(double opacity) => opacity.toStringAsFixed(2);
 
   TextPainter painterFor(LabelSpec label) {
+    _totalQueries++;
+
     final key = '${SymbolPainter._fontEpoch}|${label.text}'
-        '|${label.fontSize}|${label.color.value}|${label.opacity}';
+        '|${label.fontSize}|${label.color.value}|${_stableOpacity(label.opacity)}';
+
     final hit = _painters[key];
-    if (hit != null) return hit;
+    if (hit != null) {
+      _hits++;
+      return hit;
+    }
+
+    _misses++;
+
+    // 👇 每 3000 次查询打印一次命中率
+    if (_totalQueries % 3000 == 0) {
+      final hitRate = (_hits / _totalQueries * 100).toStringAsFixed(1);
+      print('🎯 [TextCache] Total: $_totalQueries | Hits: $_hits | Misses: $_misses | Rate: $hitRate% | Pool: ${_painters.length}/$_max');
+    }
+
     ResourceLedger.created(ResourceKind.textPainter, 'symbol.label');
     final painter = TextPainter(
       text: TextSpan(
@@ -427,11 +443,27 @@ class _LabelCache {
   }
 
   TextPainter haloPainterFor(LabelSpec label) {
+    _totalQueries++;
+
+    final stableHaloWidth = label.haloWidth.toStringAsFixed(2);
     final key = '${SymbolPainter._fontEpoch}|${label.text}'
-        '|${label.fontSize}|${label.haloColor.value}|${label.haloWidth}'
-        '|${label.opacity}';
+        '|${label.fontSize}|${label.haloColor.value}|$stableHaloWidth'
+        '|${_stableOpacity(label.opacity)}';
+
     final hit = _haloPainters[key];
-    if (hit != null) return hit;
+    if (hit != null) {
+      _hits++;
+      return hit;
+    }
+
+    _misses++;
+
+    // 👇 每 3000 次查询打印一次命中率（halo 也统计）
+    if (_totalQueries % 3000 == 0) {
+      final hitRate = (_hits / _totalQueries * 100).toStringAsFixed(1);
+      print('🎯 [TextCache-Halo] Total: $_totalQueries | Hits: $_hits | Misses: $_misses | Rate: $hitRate% | Pool: ${_haloPainters.length}/$_max');
+    }
+
     ResourceLedger.created(ResourceKind.textPainter, 'symbol.halo');
     final painter = TextPainter(
       text: TextSpan(
@@ -461,7 +493,6 @@ class _LabelCache {
     }
   }
 
-  /// 一帧绘制结束后调用，释放本帧被淘汰的 painter。
   void disposePending() {
     if (_pendingDispose.isEmpty) return;
     for (final entry in _pendingDispose) {
@@ -482,6 +513,11 @@ class _LabelCache {
     }
     _painters.clear();
     _haloPainters.clear();
+
+    // 👇 缓存清空时重置计数器
+    _totalQueries = 0;
+    _hits = 0;
+    _misses = 0;
   }
 
   /// MapLibre draws the halo by stroking the glyph outline

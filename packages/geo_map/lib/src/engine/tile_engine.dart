@@ -32,6 +32,7 @@
 /// `getFadeProperties` (`parentScaleBy` / `parentTopLeft`) expressed directly.
 library;
 
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -213,6 +214,9 @@ class TileEngine extends ChangeNotifier {
   final Set<String> _requested = {};
   final TileScheduler _scheduler = TileScheduler();
 
+  /// 相机交互期间暂停派发瓦片请求；停下 debounceMillis 后再统一放行。
+  Timer? _requestDebounceTimer;
+
   bool _disposed = false;
 
   /// Draw commands of the previous frame — drawn underneath the current frame
@@ -273,7 +277,14 @@ class TileEngine extends ChangeNotifier {
   }
 
   /// Dispatch queued tiles while the concurrency gate allows.
-  void _pump() {
+  ///
+  /// 相机交互期间 [TileScheduler.canRequest] 为 false：请求照常入队，但不派发，
+  /// 由 [_requestDebounceTimer] 在手势停下后再统一放行。
+  void _pump({bool force = false}) {
+    if (!force &&
+        !_scheduler.canRequest(DateTime.now().millisecondsSinceEpoch)) {
+      return;
+    }
     while (!_disposed && _policy.tryAcquireSlot()) {
       final key = _scheduler.takeNext();
       if (key == null) {
@@ -817,11 +828,28 @@ class TileEngine extends ChangeNotifier {
 
   // --- lifecycle ----------------------------------------------------------------
 
+  /// 当前是否有任意 GeoMap 正在交互。栅格层与 MVT 层都据此在交互期降低
+  /// 数据层级（MapLibre `overscaledZ` 思路）；停下 debounceMillis 后自动恢复。
+  static bool cameraInteracting = false;
+
+  /// 交互期数据层级下压几级。1 = 粗一级（瓦片数约 1/4）；2 = 粗两级。
+  static int interactionZoomBias = 1;
+
+  bool get isInteracting => cameraInteracting;
+
   /// Note a camera interaction (used for the request debounce).
   void noteCameraChange({required bool interacting}) {
-    _scheduler.noteCameraChange(
-      DateTime.now().millisecondsSinceEpoch,
-      interacting: interacting,
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _scheduler.noteCameraChange(now, interacting: interacting);
+    if (!interacting || _disposed) return;
+    cameraInteracting = true;
+    _requestDebounceTimer?.cancel();
+    _requestDebounceTimer = Timer(
+      Duration(milliseconds: _scheduler.debounceMillis),
+      () {
+        cameraInteracting = false;
+        if (!_disposed) _pump(force: true);
+      },
     );
   }
 
@@ -844,6 +872,8 @@ class TileEngine extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    cameraInteracting = false;
+    _requestDebounceTimer?.cancel();
     _scheduler.clearQueue();
     for (final image in _images.values) {
       image.dispose();

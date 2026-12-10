@@ -333,7 +333,12 @@ class _TilePainter extends CustomPainter {
     // ── Zoom selection (MapLibre `coveringZoomLevel`) ───────────────────────
     // No latitude factor: the globe must not shrink when the camera moves
     // towards the poles, and MapLibre's globe projection uses the same rule.
-    final desiredZ = TileSelector.coveringZoomLevel(state);
+    final rawDesiredZ = TileSelector.coveringZoomLevel(state);
+    // 交互期强制降数据层级（MapLibre overscaledZ）：瓦片数按 4^bias 下降，
+    // mesh 投影成本同步下降；相机停下 120ms 后 TileEngine 清标记恢复细节。
+    final desiredZ = engine.isInteracting
+        ? math.max(source.minZoom, rawDesiredZ - TileEngine.interactionZoomBias)
+        : rawDesiredZ;
     // The data level is clamped to what the source can deliver; the render
     // level is not — that gap *is* the overzoom magnification.
     final dataZoom = desiredZ.clamp(source.minZoom, source.maxZoom);

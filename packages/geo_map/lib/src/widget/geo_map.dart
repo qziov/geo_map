@@ -34,6 +34,7 @@ class GeoMapOptions {
     this.fpsPadding = const EdgeInsets.only(left: 110, bottom: 16),
     this.autoRotate = false,
     this.autoRotateSpeed = 6,
+    this.interactionOverzoomBias = 1,
   });
 
   final LatLng initialCenter;
@@ -78,6 +79,17 @@ class GeoMapOptions {
   /// 与 [showFps] 互斥——报表本身已含 FPS，两个都开只会叠两张表、并跑两个
   /// Ticker。位置复用 [fpsAlignment] / [fpsPadding]。
   final bool showPerfReport;
+
+  /// 相机交互期（拖动 / 缩放）数据瓦片下压级数，类似 MapLibre `overscaledZ`。
+  ///
+  /// - `0`：关闭，始终用当前 zoom 的瓦片（最清晰，最卡）
+  /// - `1`：粗一级，瓦片数约 1/4（库默认，保守）
+  /// - `2`：粗两级，瓦片数约 1/16（App 默认；OHOS 实测 pan/zoom
+  ///   fps 31→66、jank 75%→32%、mesh 13.6ms→3.4ms）
+  /// - `3`：更省，但拖动时更糊
+  ///
+  /// 只影响交互过程；停下 120ms 后自动恢复完整细节。
+  final int interactionOverzoomBias;
 }
 
 /// `GeoMap` — the host widget. Children stack on top of the raster layer.
@@ -136,8 +148,10 @@ class _GeoMapState extends State<GeoMap>
   void initState() {
     super.initState();
     _engine = TileEngine(source: widget.source);
+    TileEngine.interactionZoomBias = widget.options.interactionOverzoomBias;
     _rotateTicker = createTicker(_onRotateTick);
     _controller.addListener(_syncRotateTicker);
+    _controller.addListener(_noteCameraChange);
     if (widget.options.autoRotate) {
       _controller.startAutoRotate(speed: widget.options.autoRotateSpeed);
     }
@@ -154,6 +168,12 @@ class _GeoMapState extends State<GeoMap>
     } else if (_rotateTicker.isActive) {
       _rotateTicker.stop();
     }
+  }
+
+  /// 每次相机变化都告诉瓦片引擎「正在交互」：请求照常入队，
+  /// 但派发要等手势停下 120ms 后再统一放行（TileScheduler 的设计意图）。
+  void _noteCameraChange() {
+    if (mounted) _engine.noteCameraChange(interacting: true);
   }
 
   /// 按 `dt` 推进角度。第一帧只记时间（`dt` 未知），避免一次跳一大步。
@@ -176,6 +196,10 @@ class _GeoMapState extends State<GeoMap>
       _engine = TileEngine(source: widget.source);
       WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
     }
+    if (oldWidget.options.interactionOverzoomBias !=
+        widget.options.interactionOverzoomBias) {
+      TileEngine.interactionZoomBias = widget.options.interactionOverzoomBias;
+    }
     if (widget.controller != null &&
         (widget.options.minZoom != _controller.minZoom ||
             widget.options.maxZoom != _controller.maxZoom)) {
@@ -195,6 +219,7 @@ class _GeoMapState extends State<GeoMap>
   @override
   void dispose() {
     _controller.removeListener(_syncRotateTicker);
+    _controller.removeListener(_noteCameraChange);
     _rotateTicker.dispose();
     _internal?.dispose();
     _engine.dispose();
@@ -213,7 +238,8 @@ class _GeoMapState extends State<GeoMap>
         });
       }
 
-      return PerfProbe(
+      return RepaintBoundary(
+        child: PerfProbe(
           label: 'map',
           child: ClipRect(
             child: ListenableBuilder(
@@ -257,7 +283,9 @@ class _GeoMapState extends State<GeoMap>
                 ),
               ),
             ),
-          ));
+          ),
+        ),
+      );
     });
   }
 }

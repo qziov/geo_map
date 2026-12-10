@@ -9,10 +9,29 @@
 | MapLibre 概念 | geo_map 对应 |
 | --- | --- |
 | Transform（相机状态） | vendored `MapCamera` + `MapProjectionDelegate` |
-| overscaledZ（over-zoom 钳 maxzoom 放大绘制） | `_pickZoom().clamp(trueMinZoom, trueMaxZoom)` + mesh/贴图按 cameraZoom 缩放 |
+| overscaledZ（over-zoom 钳 maxzoom 放大绘制） | `_pickZoom().clamp(trueMinZoom, trueMaxZoom)` + mesh/贴图按 cameraZoom 缩放；交互期再下压 `TileEngine.interactionZoomBias` 级 |
 | 父代回退（`max(zoom−maxUnderzooming, source.minzoom)`） | `lookupWithFallback` 祖先链 + UV 子矩形（`scaledTo` 等价） |
 | 渲染集保留（`_retainLoadedChildren` 廉价版） | previousRenderSet 垫底（`addRenderTile` 在命中判定后） |
 | source/layer 解耦 | `GlobeRasterSource` / 图层 widget 分离 |
+
+### 交互期 overzoom（2026-12-09）
+
+MapLibre Native 的栅格瓦片每帧只复用 4 顶点共享 quad，投影交给 GPU
+（`render_static_data.cpp:32-38`、`render_raster_layer.cpp:195-201/287-343`），
+主线程不做逐帧 mesh 重建。geo_map 的球面投影必须 CPU 算 mesh，无法直接照搬，
+因此对齐的是它更上层的策略：**交互期降数据层级**。
+
+- `GeoMap` 每次相机变化 → `TileEngine.noteCameraChange(interacting: true)`；
+- `TileScheduler` 的 120ms 去抖真正生效：交互期请求只入队、不派发；
+- `TileEngine.cameraInteracting` 为 true 时，栅格与 MVT 都把 `desiredZ`
+  下压 `interactionZoomBias` 级（默认 2），瓦片数约降到 `1/4^bias`；
+- 停下 120ms 后清除标记、统一放行队列，并回到完整细节。
+
+配置入口是 `GeoMapOptions.interactionOverzoomBias`（与 `showFps` 同级），
+库默认 1；App 侧由 `AppConfig.interactionOverzoomBias` 注入 2，也可运行时
+`--dart-define=MAP_INTERACTION_OVERZOOM_BIAS=0|1|2|3`。
+`0` 关闭；`1` 保守；`2` 为 App 默认；`3` 更省但更糊。
+`GeoMap` 会把该值同步给 `TileEngine.interactionZoomBias`，供 MVT 层读取。
 
 ## M1（style spec + 表达式）✅
 

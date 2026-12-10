@@ -302,11 +302,11 @@ State 里还有十个字段共同构成「谁在加载、谁失败了、谁不�
 | 6 | `mvt_vector_layer.dart:420-437` | 每个 source-layer 都同时建 fill 与 line 两种桶；细分按 zoom 一律执行 | §2.6 |
 | 7 | `mvt_vector_layer.dart:888-942` | 每帧 × 每 style layer × 每 tile 重新构造投影映射 | §2.7 |
 
-> **⚠️ 最容易误读的一处，请特别记住**
+> **⚠️ 最容易误读的一处，请特别记住（2026-12-09 更新）**
 >
-> `geo_engine_tuning.dart:50` 有个 `tileRequestDebounceMillis = 120`，`tile_scheduler.dart:28` 的 `TileScheduler.canRequest` 读它。看到「120ms 去抖」很容易以为矢量瓦片在拖动时会停发请求——**不是这样**。
+> `geo_engine_tuning.dart:50` 的 `tileRequestDebounceMillis = 120` 现在**已经真正生效**：`GeoMap` 每次相机变化调用 `TileEngine.noteCameraChange(interacting: true)`，`TileEngine._pump()` 在交互期只入队、不派发，`Timer(120ms)` 到期后再统一放行。
 >
-> `TileScheduler` 只被栅格 `TileEngine` 使用。矢量层走的是自己的 `_ensureTile`（`mvt_vector_layer.dart:193-232`）：**没有去抖、没有优先级队列、没有 generation 失效**，只有一个 `_inFlight >= 6` 的硬闸门。
+> 但**矢量层仍然不走 `TileScheduler`**：它用自己的 `_ensureTile`（`mvt_vector_layer.dart:193-232`），没有优先级队列、没有 generation 失效，只有一个 `_inFlight >= 6` 的硬闸门。矢量层现在读的是 `TileEngine.cameraInteracting`，交互期把 `desiredZ` 下压 `TileEngine.interactionZoomBias` 级（默认 2），用来减少解码与绘制量——这是 overzoom，不是请求去抖。
 >
 > 同理，`_maxConcurrent = 6`（`:141`）和 `maxCachedTiles = 160`（`:104`）**不在 `GeoEngineTuning` 里**；数据源自己声明的 `maxConcurrentRequests => sqliteParallelRequests = 4`（`mbtiles_source.dart:54`）也**没有被矢量层读取**。核对时一律以调用点为准，不要以常量名推断行为。
 
@@ -461,7 +461,7 @@ State 里还有十个字段共同构成「谁在加载、谁失败了、谁不�
 - `:222 / :259 / :285`：三处各自 `setState(() => _revision++)`，每片瓦片到达都会触发一次重建。
 - `:226-227`：解码异常被归到 `notFound: false` 的分支，走 3 秒基数的退避；`TileFailureKind.decode`（`tile_cache_policy.dart:23`）在这条链路上**从未被产生**。
 
-> **⚠️ 易误读点（与 §1.6 呼应）**：`geo_engine_tuning.dart:50` 的 `tileRequestDebounceMillis = 120` 只被 `tile_scheduler.dart:28` 的 `TileScheduler.canRequest` 读取，服务于栅格 `TileEngine`。**矢量层这里没有去抖、没有优先级队列、没有 generation 失效。** 排查时若按「120ms 去抖」去理解瓦片迟迟不来，方向会整个偏掉。
+> **⚠️ 易误读点（与 §1.6 呼应，2026-12-09 更新）**：`geo_engine_tuning.dart:50` 的 `tileRequestDebounceMillis = 120` 现在由 `TileEngine._pump()` 真正使用，服务于栅格请求调度。**矢量层这里仍然没有请求去抖、没有优先级队列、没有 generation 失效**；它只在交互期读取 `TileEngine.cameraInteracting` 来下压 `desiredZ`（overzoom），减少解码/绘制。排查「瓦片迟迟不来」时不要把这两件事混在一起。
 
 > 要判断这一段是否值得关注，可以量一次加载里 `_inFlight` 的峰值与「因 `:202` 被直接丢弃」的触发次数、FIFO 淘汰发生的频率、以及 `setState` 次数与到达瓦片数的比值；再对比 4 与 6 两种并发值下的到达曲线。
 
@@ -811,7 +811,8 @@ State 里还有十个字段共同构成「谁在加载、谁失败了、谁不�
 
 | 常量 | 行 | 值 | 归属与对矢量链路是否生效 |
 |---|---|---|---|
-| `tileRequestDebounceMillis` | `:50` | `120` | **栅格**：只被 `tile_scheduler.dart:28` 的 `TileScheduler.canRequest` 读取；矢量层不读 |
+| `tileRequestDebounceMillis` | `:50` | `120` | **栅格**请求去抖；由 `TileEngine._pump()` 读取。矢量层不读它，只在交互期读 `TileEngine.cameraInteracting` 做 overzoom |
+| `GeoMapOptions.interactionOverzoomBias` | `geo_map.dart` | `1`（库默认；App 注入 2） | **栅格 + MVT** 交互期下压的数据层级数；由 `GeoMap` 同步到 `TileEngine.interactionZoomBias`；`0` 关闭，`2` 约降 16 倍瓦片数 |
 | `maxParallelRequests` | `:73` | `16` | **栅格**请求并发上限；矢量层不读 |
 | `sqliteParallelRequests` | `:77` | `4` | 由 `mbtiles_source.dart:54` 声明为 `maxConcurrentRequests`，但**矢量层没读它**（用的是自己的 6） |
 | `tileSize` | `:19` | `256` | 选片 / 投影共用，`tile_selector.dart:84,87` 等 |
