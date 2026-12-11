@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.2.1 (unreleased)
 
 ### Added — 视口内源要素查询（MapLibre `querySourceFeatures` 等价物，2026-12-11）
 
@@ -22,8 +22,6 @@
 
 文档：`docs/geo_map_api.md` 新增 §5.8（与 `GeoFeatureRegistry` 的分工对照表）。
 落地参照：app_client 航路图层（VOR/NDB 信息卡 + des 中点标注，zoom≥7 阈值）。
-
-## 0.2.1 (unreleased)
 
 ### Fixed — TextPainter 缓存：浮点离散化 + LRU 扩容 + 命中率统计（2026-12-10）
 
