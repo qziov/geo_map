@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+### Added — 视口内源要素查询（MapLibre `querySourceFeatures` 等价物，2026-12-11）
+
+`MvtVectorLayer` 新增 `sourceLayer` + `onFeaturesChanged` 参数，业务层可监听
+**当前视口内已解码的点要素**，用于自绘 marker / 信息卡 / 标注（CustomPainter
+批量绘制），不用弹窗、不逐点建 widget、不用自己解 PBF。
+
+- 新增公开 `MvtFeatureHit`（`LatLng position` + 原始 `properties` 表 +
+  `string()/number()` 便捷取法），由 `package:geo_map/geo_map.dart` 导出。
+- 数据源是**已解码缓存**（视口内瓦片），不是整库扫描：查询成本与视口大小
+  成正比，与源总数据量无关（251MB MBTiles 航路数据 z7 一屏 ~20-40 块，
+  每块 4-34 个点，实测无压力）。
+- 反投影走 `mvtTilePointToLatLng`（与渲染同一套公式）：自绘 marker 与图层
+  图标位置天然对齐。跨瓦片重复要素按 ~11m（`1e-4` 度量化）去重。
+- 推送时机 = build 后（postFrame），且仅在相机变化**或**解码缓存变化时推
+  （首屏相机不动、瓦片陆续到也能补全）；source 切换自动重置查询状态。
+- **前置条件**：样式需含 symbol 层（解码才保留原始要素，`keepTile` 机制，
+  见 `docs/geo_map_api.md` §3.1）；纯 fill/line 样式查询恒返回空。
+
+文档：`docs/geo_map_api.md` 新增 §5.8（与 `GeoFeatureRegistry` 的分工对照表）。
+落地参照：app_client 航路图层（VOR/NDB 信息卡 + des 中点标注，zoom≥7 阈值）。
+
 ## 0.2.1 (unreleased)
 
 ### Fixed — TextPainter 缓存：浮点离散化 + LRU 扩容 + 命中率统计（2026-12-10）

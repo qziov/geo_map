@@ -100,6 +100,33 @@ class MvtDiagnostics {
       'http $lastStatusCode)';
 }
 
+/// 一个被查询命中的点要素（对标 MapLibre `querySourceFeatures` 的单条返回）。
+///
+/// 位置是瓦片坐标反投影出的 [LatLng]（tile→latlng 与渲染走同一套公式，
+/// 不会出现"图标画在 A 处、查询命中在 B 处"的偏差）。[properties] 是原始
+/// MVT 属性（键值未做类型转换前的 `Object?`），业务侧按自己的字段名取用。
+class MvtFeatureHit {
+  const MvtFeatureHit({required this.position, required this.properties});
+
+  /// 要素的地理位置（点要素为唯一坐标）。
+  final LatLng position;
+
+  /// 原始属性表（MVT 语义：string/number/boolean，缺省即无此键）。
+  final Map<String, Object?> properties;
+
+  /// 按名取字符串属性（非字符串值返回 `null`，业务侧不必自己判型）。
+  String? string(String key) {
+    final value = properties[key];
+    return value is String ? value : null;
+  }
+
+  /// 按名取数值属性（非数值值返回 `null`）。
+  num? number(String key) {
+    final value = properties[key];
+    return value is num ? value : null;
+  }
+}
+
 /// Vector tiles rendered through a [StyleSpec].
 ///
 /// Transport is injected as a [GeoTileSource] so the same layer works with
@@ -116,6 +143,8 @@ class MvtVectorLayer extends StatefulWidget {
     this.sprite,
     this.imageSources,
     this.onDiagnostics,
+    this.onFeaturesChanged,
+    this.sourceLayer,
   }) : assert(style != null || controller != null,
             'provide either style or controller');
 
@@ -152,6 +181,20 @@ class MvtVectorLayer extends StatefulWidget {
 
   /// Called after a frame when the diagnostics change (for a debug HUD).
   final ValueChanged<MvtDiagnostics>? onDiagnostics;
+
+  /// 视口内点要素查询（对标 MapLibre `querySourceFeatures`）。
+  ///
+  /// 每帧解码缓存有变 / 相机平移缩放后，把 [sourceLayer] 的**已解码点要素**
+  /// 反投影成 [MvtFeatureHit] 列表（跨瓦片按坐标去重）推给调用方。业务侧
+  /// （如 VOR/NDB 信息卡、des 中点标注）据此自绘 marker，不用弹窗。
+  ///
+  /// 只在图层自身 build（相机变 / 瓦片到）时推送，相机静止且无新瓦片时不重复
+  /// 推送，与 `onDiagnostics` 同走 postFrame 语义（不在 build 中改状态）。
+  final ValueChanged<List<MvtFeatureHit>>? onFeaturesChanged;
+
+  /// [onFeaturesChanged] 查询的目标 source-layer 名（MVT 里的 `layer.name`，
+  /// 如 `'airwayRoutes'`）。未提供 [onFeaturesChanged] 时本字段无意义。
+  final String? sourceLayer;
 
   @override
   State<MvtVectorLayer> createState() => _MvtVectorLayerState();
@@ -193,6 +236,10 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
   int _revision = 0;
   Timer? _retryTimer;
   MvtDiagnostics? _lastDiag;
+
+  /// 上一次推送 [MvtFeatureHit] 时的相机与解码缓存 revision：两者都没变就不推。
+  MapCamera? _featureQueryCamera;
+  int? _featureQueryRevision;
 
   /// 本帧的可见瓦片集合（`selection.tiles` 的镜像）。
   ///
@@ -270,6 +317,9 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
       _selectionCache.clear();
       _retryTimer?.cancel();
       _retryTimer = null;
+      // 换了 source，已推送的要素列表作废：重置记录，下一帧强制重查。
+      _featureQueryCamera = null;
+      _featureQueryRevision = null;
       _revision++;
     } else if (oldWidget.maxCachedTiles != widget.maxCachedTiles &&
         widget.maxCachedTiles > _store.cap) {
@@ -578,6 +628,7 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
     }
 
     _reportDiagnostics(selection);
+    _pushFeatureHits(camera);
 
     // 性能报表的就绪度/缓存占用。不挂在 onDiagnostics 上：那个回调是可选的，
     // 而报表要能独立工作（示例里就不传回调）。
@@ -646,6 +697,80 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) callback(diag);
     });
+  }
+
+  /// 把当前视口内 [MvtFeatureHit] 推给业务层（`querySourceFeatures` 的 Flutter 等价物）。
+  ///
+  /// 数据源是**已解码缓存**（`_decoded`），不是整库扫描：只有屏幕上（含补洞
+  /// 祖先）的瓦片参与，所以查询成本与视口大小成正比，与 251MB 全量无关。
+  /// 与渲染同一批瓦片、同一套反投影公式（`mvtTilePointToLatLng`），marker
+  /// 位置与图标位置天然对齐。
+  ///
+  /// 推送时机 = build 后（postFrame），且仅在**相机变化**或**解码缓存变化**
+  /// （`_revision`）时推；去重后内容不变的帧不推。
+  void _pushFeatureHits(MapCamera camera) {
+    final callback = widget.onFeaturesChanged;
+    if (callback == null) return;
+    final sourceLayer = widget.sourceLayer;
+    if (sourceLayer == null) return;
+
+    // 相机变（平移/缩放/旋转）或解码缓存变（新瓦片到）才推；都不变的帧跳过。
+    // 两个都要查：首屏相机不动、瓦片陆续解码完成时，marker 也要跟着补全。
+    final lastCamera = _featureQueryCamera;
+    final cameraChanged = lastCamera == null || lastCamera != camera;
+    final revisionChanged = _featureQueryRevision != _revision;
+    if (!cameraChanged && !revisionChanged) return;
+    _featureQueryCamera = camera;
+    _featureQueryRevision = _revision;
+
+    final hits = _collectFeatureHits(sourceLayer);
+    // 跨瓦片重复（同一要素在相邻瓦片里都有）：按量化坐标去重。
+    final seen = <int>{};
+    final unique = <MvtFeatureHit>[];
+    for (final hit in hits) {
+      // ~1e-4 度 ≈ 11m，远大于双精度反投影误差，又不会把两个不同要素并掉。
+      final q = Object.hash(
+        (hit.position.latitude * 1e4).round(),
+        (hit.position.longitude * 1e4).round(),
+      );
+      if (seen.add(q)) unique.add(hit);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) callback(unique);
+    });
+  }
+
+  /// 从已解码瓦片收集 [sourceLayer] 的点要素（tile 空间 → 地理坐标）。
+  List<MvtFeatureHit> _collectFeatureHits(String sourceLayer) {
+    final out = <MvtFeatureHit>[];
+    for (final entry in _decoded.entries) {
+      final tile = entry.value.tile;
+      if (tile == null) continue; // 无 symbol 层时原始要素不保留
+      final layer = tile.layer(sourceLayer);
+      if (layer == null || layer.features.isEmpty) continue;
+      final extent = layer.extent.toDouble();
+      final key = entry.key;
+      for (final feature in layer.features) {
+        if (feature.type != MvtGeomType.point) continue;
+        final rings = feature.geometry;
+        if (rings.isEmpty) continue;
+        final p = rings.first;
+        if (p.isEmpty) continue;
+        out.add(
+          MvtFeatureHit(
+            position: mvtTilePointToLatLng(
+              Vec2(p.first.x.toDouble(), p.first.y.toDouble()),
+              z: key.z,
+              tileX: key.x,
+              tileY: key.y,
+              extent: extent,
+            ),
+            properties: feature.properties,
+          ),
+        );
+      }
+    }
+    return out;
   }
 }
 

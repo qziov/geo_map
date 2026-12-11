@@ -16,6 +16,7 @@
 - [3. 栅格瓦片源](#3-栅格瓦片源)
 - [4. 图层体系总览](#4-图层体系总览)
 - [5. 要素查询（queryRenderedFeatures）](#5-要素查询queryrenderedfeatures)
+  - [5.8 视口内源要素查询（querySourceFeatures 等价物）](#58-视口内源要素查询querysourcefeatures-等价物)
 - [6. 使用场景](#6-使用场景)
 - [7. 样式系统](#7-样式系统)
   - [7.2 symbol 属性速查](#72-symbol-属性速查)
@@ -445,6 +446,80 @@ class _MapPageState extends ConsumerState<MapPage> {
   }
 }
 ```
+
+### 5.8 视口内源要素查询（querySourceFeatures 等价物）
+
+§5 的 `GeoFeatureRegistry` 是**注册制**：宿主把 features 推给注册表，点击时按屏幕
+半径/点面判定命中。它回答「点中了什么」。
+
+`MvtVectorLayer` 的 `onFeaturesChanged` 回答的是另一个问题——**「屏幕上现在画着
+哪些点要素」**（对标 MapLibre `map.querySourceFeatures(sourceId, {sourceLayer})`）。
+数据直接来自已解码的 MVT 瓦片缓存，业务层不用自己解 PBF、不用维护第二份数据。
+
+```dart
+MvtVectorLayer(
+  source: airwaySource,
+  style: airwayStyle,
+  sourceLayer: 'airwayRoutes',          // 要查询的 MVT source-layer 名
+  onFeaturesChanged: (hits) {           // List<MvtFeatureHit>
+    featureNotifier.value = hits;       // 喂给业务层（ValueNotifier / setState）
+  },
+)
+```
+
+**`MvtFeatureHit`**（公开数据类，`package:geo_map/geo_map.dart` 导出）：
+
+- `LatLng position` — 要素位置。由瓦片坐标反投影（`mvtTilePointToLatLng`），
+  与渲染走**同一套公式**，自绘 marker 与图层图标天然对齐；
+- `Map<String, Object?> properties` — 原始 MVT 属性表；
+- `string(key)` / `number(key)` — 便捷取法，判型失败返回 `null`。
+
+**推送语义**：
+
+- 时机 = 每帧 build 后（postFrame，不碰 build 状态）；
+- 相机变化（平移/缩放/旋转）**或**解码缓存变化（新瓦片到、旧瓦片淘汰）才推——
+  首屏相机不动、瓦片陆续到也能补全；两条件都不变的帧不推；
+- 内容 = **视口内已解码**的点要素（`MvtGeomType.point`，线/面不推），
+  跨瓦片按 ~11m（`1e-4` 度量化）去重。成本与视口大小成正比，与源总数据量无关。
+
+**前置条件**：样式里必须有 symbol 层（解码时才会保留原始要素
+`_DecodedTile.tile`）。纯 fill/line 的样式查询恒返回空——这是内存换能力的
+设计（§3.1 `keepTile`），有符号层的业务样式天然满足。
+
+**典型用法（CustomPainter 批量自绘 marker）**：
+
+```dart
+// 引擎层：查询（本例 251MB MBTiles 航路数据，airwayRoutes 层 z7 一屏 ~20-40 块）
+MvtVectorLayer(
+  source: source,
+  style: airwayStyle,
+  sourceLayer: 'airwayRoutes',
+  onFeaturesChanged: (hits) => featureHits.value = hits,
+);
+
+// 业务层：watch notifier + MapCamera，一次 paint 批量画
+class MarkerLayer extends StatefulWidget { ... }
+
+class _MarkerLayerState extends State<MarkerLayer> {
+  @override
+  Widget build(BuildContext context) {
+    final camera = MapCamera.of(context);
+    final hits = featureHits.value;
+    if (camera.zoom < 7 || hits.isEmpty) return const SizedBox.shrink(); // 阈值
+    return CustomPaint(painter: _Painter(camera: camera, hits: hits));
+  }
+}
+```
+
+业务侧自行控制展示粒度（zoom 阈值、属性过滤、按行抽稀），引擎不做任何裁剪。
+
+**与 `GeoFeatureRegistry` 的分工**：
+
+| | `GeoFeatureRegistry`（§5） | `onFeaturesChanged`（§5.8） |
+|---|---|---|
+| 数据源 | 宿主注册的 GeoJSON 快照 | MVT 瓦片已解码缓存 |
+| 回答 | 点中了什么（事件触发） | 屏幕上有什么（逐帧推送） |
+| 用途 | 点击/弹窗仲裁 | 自绘 marker / 信息卡 / 统计 |
 
 ---
 
