@@ -10,7 +10,7 @@
 
 ### 类（Classes）
 
-`AffineGeometry`, `AnchoredPopupLayout`, `CapDraw`, `DebugTilesSource`, `FlatTileLayer`, `GeoAnchoredPopup`, `GeoDiagnostics`, `GeoFeatureRegistry`, `GeoJsonVectorSource`, `GeoMap`, `GeoMapController`, `GeoMapOptions`, `GeoMapPopup`, `GeoMapPopupController`, `GeoMapPopupHost`, `GeoMapScope`, `GeoPopupBinding`, `GeoPopupCard`, `GeoPopupController`, `GeoStyleController`, `GeoTileDefaults`, `GlobeGestureOverlay`, `GlobeImageLayer`, `GlobeLabel`, `GlobePolygonShape`, `GlobePolyline`, `GlobeProjectionDelegate`, `GlobeTileLayer`, `GlobeVectorLayer`, `HttpTileSource`, `LatLngBounds`, `MbtilesTileSource`, `MvtDiagnostics`, `MvtVectorLayer`, `SphericalGeometry`, `SpriteAtlas`, `StyleVectorLayer`, `TileDraw`, `TileEngine`, `TileGeometry`, `TileImage`, `TileLayer`, `TileResolution`
+`AffineGeometry`, `AnchoredPopupLayout`, `CapDraw`, `DebugTilesSource`, `FlatTileLayer`, `GeoAnchoredPopup`, `GeoDiagnostics`, `GeoFeatureRegistry`, `GeoJsonLayer`, `GeoJsonTileSource`, `GeoJsonVectorSource`, `GeoMap`, `GeoMapController`, `GeoMapOptions`, `GeoMapPopup`, `GeoMapPopupController`, `GeoMapPopupHost`, `GeoMapScope`, `GeoPopupBinding`, `GeoPopupCard`, `GeoPopupController`, `GeoSourceHandle`, `GeoStyleController`, `GeoTileDefaults`, `GlobeGestureOverlay`, `GlobeImageLayer`, `GlobeLabel`, `GlobePolygonShape`, `GlobePolyline`, `GlobeProjectionDelegate`, `GlobeTileLayer`, `GlobeVectorLayer`, `HttpTileSource`, `LatLngBounds`, `MbtilesTileSource`, `MvtDiagnostics`, `MvtFeatureHit`, `MvtPaintMetrics`, `MvtVectorLayer`, `RegionClipCache`, `RegionController`, `RegionPolicy`, `RegionScope`, `RegionSelector`, `SphericalGeometry`, `SpriteAtlas`, `StyleVectorLayer`, `TileDraw`, `TileEngine`, `TileGeometry`, `TileImage`, `TileLayer`, `TileResolution`
 
 #### `AffineGeometry` （类）
 
@@ -26,7 +26,7 @@ Web Mercator（2D）几何：世界像素矩形。
 
 ##### 构造
 
-- `const AffineGeometry({required this.scheme})`
+- `AffineGeometry({required this.scheme})`
 
 ##### 方法
 
@@ -238,7 +238,10 @@ this.anchorSide = PopupAnchor.bottom,
 ##### 字段
 
 - `final GeoMapController controller`
-- `final LatLng anchor`
+- `final LatLng? anchor` — 锚点；`null` 表示强制隐藏。
+
+隐藏时仍返回同一个 `Positioned` + `Offstage` 结构，只切 `offstage`，
+以免 Stack 子节点在两种 RenderObject 之间翻转（见 [build] 注释）。
 - `final Widget child`
 - `final EdgeInsets keepOut`
 - `final Size cardSize` — 用于夹取的卡片逻辑尺寸（实际卡片可更小）。
@@ -286,7 +289,7 @@ class GeoDiagnostics
 #### `GeoFeatureRegistry` （类）
 
 ```dart
-class GeoFeatureRegistry
+class GeoFeatureRegistry extends ChangeNotifier
 ```
 
 可查询要素的注册表。
@@ -297,6 +300,8 @@ class GeoFeatureRegistry
 
 ##### 方法
 
+- `void attachRegionController(RegionController? controller)` — Attach the per-map region controller. This only affects queries; painters
+subscribe to their own `ValueNotifier<RegionSnapshot>`.
 - `void setSource(
 String sourceId,
 List<GeoJsonFeature> features, {
@@ -304,7 +309,15 @@ bool visible = true,
 String? layerId,
 double? pointRadiusPx,
 GeoPopupBinding? popup,
-})` — Register (or replace) the features of one source.
+}) =>
+_replace(
+sourceId,
+features,
+visible: visible,
+layerId: layerId,
+pointRadiusPx: pointRadiusPx,
+popup: popup,
+)` — Register (or replace) the features of one source.
 
 [visible] hides the whole source without removing it — a layer that is
 switched off must not be pickable. [pointRadiusPx] overrides the query's
@@ -315,8 +328,10 @@ it came from.
 MapLibre `map.on('click', layerId, handler)`); see [GeoPopupBinding]. A
 source without a popup is still pickable — it just won't open a card via
 [GeoPopupController] (the host may drive a SnackBar or selection instead).
-- `void removeSource(String sourceId) => _sources.remove(sourceId)` — Drop a source. Its features are no longer pickable.
-- `void clear() => _sources.clear()` — Drop every source.
+- `void removeSource(String sourceId)` — Drop a source. Its features are no longer pickable and its feature state
+is discarded (MapLibre `style.ts:1130` deletes `_updatedSources[id]`).
+A missing id is a silent no-op, matching the pre-existing behaviour.
+- `void clear()` — Drop every source and all feature state.
 - `bool containsSource(String sourceId) => _sources.containsKey(sourceId)`
 - `GeoPopupBinding? popupOf(String sourceId) => _sources[sourceId]?.popup` — The popup binding registered for [sourceId], or `null` if that source has
 no popup card (e.g. it only drives a SnackBar or a selection state).
@@ -336,11 +351,217 @@ dispatched per feature by its geometry type — see
 
 [sourceIds] and [geometries] narrow the query; [limit] truncates the
 result after sorting.
+- `void setData(
+String sourceId,
+List<GeoJsonFeature> features, {
+bool visible = true,
+String? layerId,
+double? pointRadiusPx,
+GeoPopupBinding? popup,
+}) =>
+setSource(
+sourceId,
+features,
+visible: visible,
+layerId: layerId,
+pointRadiusPx: pointRadiusPx,
+popup: popup,
+)` — Replace one source's data — geo_map's `source.setData(data)`.
+
+Unlike MapLibre this is synchronous and also **creates** the source when
+the id is unknown (there is no separate `addSource` for data here;
+`GeoStyleController.addSource` registers a *style source definition*).
+With no worker in between, the last call wins by construction, which is
+the same guarantee MapLibre gets from `UpdateQueue.replace` +
+`_onWorkerUpdateResult`'s `replaced` check.
+- `List<GeoJsonFeature> getData(String sourceId) =>
+_sources[sourceId]?.features ?? const <GeoJsonFeature>[]` — Read a source's current data (MapLibre `getData`).
+
+Synchronous because geo_map has no URL-backed source to await. Returns an
+empty, immutable list for an unknown id — MapLibre's `getSource` returns
+`undefined`, but an empty list is safer in Dart and keeps callers free of
+null checks.
+- `GeoSourceHandle? getSource(String sourceId) =>
+containsSource(sourceId) ? GeoSourceHandle._(this, sourceId) : null` — Get a handle by id, or `null` when the source does not exist.
+
+Mirrors `map.getSource(id) -> Source | undefined`. Use [source] instead
+when you want a get-or-create handle.
+- `GeoSourceHandle source(String sourceId) => GeoSourceHandle._(this, sourceId)` — Get-or-create handle, so a host can write
+`registry.source('point').setData(points)` without a separate
+registration step. The source is created on the first `setData`.
+- `bool updateData(String sourceId, GeoSourceDiff diff)` — Apply an incremental [GeoSourceDiff] (MapLibre `updateData`).
+
+Returns `false` without notifying when the source is unknown, the diff is
+empty, the data is not updateable (a feature has no id, or ids are
+duplicated — `toUpdateable` in `geojson_source_diff.ts`), or nothing
+actually changed. Hosts can fall back to [setData] on `false`.
+- `void setFeatureState({
+required String sourceId,
+required String featureId,
+required Map<String, Object?> state,
+})` — Merge [state] into one feature's runtime state.
+
+Mirrors MapLibre's boundary handling: an unknown source, a missing
+feature id, or a forbidden state key is a **silent no-op** (MapLibre
+fires an error event and returns rather than throwing). Unlike MapLibre
+there is no `sourceLayer` concept here — geo_map's GeoJSON sources are
+single-layer, so that check does not apply.
+- `Map<String, Object?> getFeatureState({
+required String sourceId,
+required String featureId,
+}) =>
+_featureStates[sourceId]?[featureId] ?? const <String, Object?>` — Read one feature's state. Empty when unset or the source is unknown.
+- `void removeFeatureState({
+required String sourceId,
+String? featureId,
+String? key,
+})` — Remove state.
+
+* no [featureId] → clear the whole source's state;
+* with [key] → remove just that key (a feature id is mandatory, matching
+MapLibre `style.ts:1513-1516`);
+* otherwise → drop the feature's state entirely.
 
 ##### 取值
 
+- `int get revision => _revision` — Monotonic; increments only when data, visibility or feature state
+actually changed. Renderers compare it instead of deep-scanning.
+- `Map<String, List<GeoJsonFeature>> get sourcesView => _sourcesView` — All sources keyed by id, as an unmodifiable, identity-stable Map.
+
+This is what a registry-backed `StyleVectorLayer` draws. Prefer
+`registry:` over passing this Map yourself so state changes repaint too.
 - `Iterable<String> get sourceIds => _sources.keys` — The registered source ids, in registration order.
 - `int get length => _sources.length`
+
+
+---
+
+#### `GeoJsonLayer` （类）
+
+```dart
+class GeoJsonLayer extends StatefulWidget
+```
+
+一份 GeoJSON 数据 + 一套样式，按 [preset] 选渲染策略。
+
+```dart
+GeoJsonLayer(
+features: sigmetFeatures,
+controller: styleController,
+preset: GeoJsonRenderPreset.fastLoad, // 要素多时
+)
+```
+
+切 [preset] / 换 `features` 会自动重建索引（旧索引立即释放）；索引构建在
+worker isolate 上，不阻塞首帧。
+
+
+**成员**
+
+
+##### 构造
+
+- `const GeoJsonLayer({
+super.key,
+required this.features,
+this.style,
+this.controller,
+this.preset = GeoJsonRenderPreset.visualFidelity,
+this.tileOptions,
+this.sourceLayer = 'geojson',
+this.maxCachedTiles = 256,
+this.opacity = 1.0,
+this.sprite,
+this.imageSources,
+this.placeholder,
+this.onDiagnostics,
+this.onSourceReady,
+this.regionNotifier,
+this.regionPolicy = RegionPolicy.standard,
+}) : assert(style != null || controller != null,
+'provide either style or controller')`
+
+##### 方法
+
+- `State<GeoJsonLayer> createState() => _GeoJsonLayerState()`
+
+##### 字段
+
+- `final List<GeoJsonFeature> features` — 数据。同一份实例会被复用；换新列表才会重建索引。
+- `final StyleSpec? style` — 静态样式；给了 [controller] 时忽略。
+- `final GeoStyleController? controller` — 运行时样式中枢。
+- `final GeoJsonRenderPreset preset`
+- `final GeoJsonVtOptions? tileOptions` — 瓦片切片参数。只在 [GeoJsonRenderPreset.fastLoad] 下生效。
+
+默认值即「安全档」：`indexMaxZoom=3`（平移期下钻最差 20~50µs）、
+`fillBuffer=4`（面缓冲压到亚像素）。要更顺的平移可设 `indexMaxZoom: 4`，
+代价是建索引多约 40ms。
+- `final String sourceLayer` — 整份数据在 MVT 里对应的图层名，要等于样式里的 `source-layer`。
+- `final int maxCachedTiles` — 瓦片解码缓存上限（透传给 [MvtVectorLayer]）。
+- `final double opacity`
+- `final SpriteAtlas? sprite`
+- `final Map<String, ImageSource>? imageSources`
+- `final Widget? placeholder` — 索引构建期间显示的内容（默认什么都不画）。
+- `final ValueChanged<MvtDiagnostics>? onDiagnostics` — 瓦片路径的逐帧诊断回调。
+- `final ValueChanged<GeoJsonTileSource>? onSourceReady` — 索引就绪：可以拿 `source.index` 读要素数/顶点数/节点数，或统计耗时。
+- `final ValueNotifier<RegionSnapshot>? regionNotifier` — Optional region filter forwarded to the active renderer
+(`StyleVectorLayer` or `MvtVectorLayer`).
+- `final RegionPolicy regionPolicy` — Per-layer region semantics forwarded with [regionNotifier].
+
+
+---
+
+#### `GeoJsonTileSource` （类）
+
+```dart
+class GeoJsonTileSource implements GeoTileSource
+```
+
+一份 GeoJSON 数据集的瓦片源。
+
+
+**成员**
+
+
+##### 构造
+
+- `GeoJsonTileSource.withIndex(
+this.index, {
+this.layerName = 'geojson',
+this.attribution = 'GeoJSON',
+this.maxCachedEncodes = 256,
+})`
+
+##### 方法
+
+- `static Future<GeoJsonTileSource> build(
+List<GeoJsonFeature> features, {
+GeoJsonVtOptions options = const GeoJsonVtOptions(),
+String layerName = 'geojson',
+String attribution = 'GeoJSON',
+int maxCachedEncodes = 256,
+}) async` — 建索引（可能耗时）后构造。放进 `Isolate.run`，因此大文件也不卡首帧。
+- `Future<TileFetchResult> fetch(int z, int x, int y) async`
+- `void dispose()`
+- `String toString() => 'GeoJsonTileSource(${index.sourceFeatureCount} features, '
+'${index.sourceVertexCount} vertices, node ${index.nodeCount})'`
+
+##### 取值
+
+- `int get minZoom => 0`
+- `int get maxZoom => index.options.maxZoom`
+- `TileSchemeKind get scheme => TileSchemeKind.webMercator`
+- `TileRowOrder get rowOrder => TileRowOrder.xyzTopDown`
+- `int get maxConcurrentRequests => GeoEngineTuning.maxParallelRequests`
+
+##### 字段
+
+- `final GeoJsonVtIndex index` — 切片索引。样式里的 `source-layer` 必须是 [layerName]。
+- `final String layerName` — 整份数据只产出一个 MVT 图层，要素靠属性 + `filter` 区分。
+- `final String attribution`
+- `final int maxCachedEncodes` — 编码结果缓存上限：同一块瓦片被 `MvtTileStore` 淘汰后重新请求时不必再编码。
+- `int encodedTileCount = 0` — 编码次数 / 最近一次编码耗时（诊断用）。
+- `int encodeMicros = 0`
 
 
 ---
@@ -454,9 +675,32 @@ delegate = projectionDelegate ??
 
 - `void applyConstraints({required double minZoom, required double maxZoom})` — 外部宿主同步缩放约束（防 options 与 controller 脱节）。
 - `void setMode(bool globe)` — 2D/3D 切换：替换投影 delegate 并重建 vendored camera（center/zoom 连续）。
+- `void Function() on(MapEventType type, MapEventHandler handler)` — 订阅事件，返回**取消订阅闭包**（比 MapLibre `off(type, handler)` 更不易错：
+闭包自己记住 handler，不用宿主另存一份）。
+
+同一 handler 重复订阅同一 type 只生效一次（Set 去重）。
+- `void Function() once(MapEventType type, MapEventHandler handler)` — 只触发一次的订阅，返回取消订阅闭包。
+- `void beginInteraction()` — 手势层在事务开始时调用（onScaleStart / 双击 / 滚轮前）。
+
+只标记「进入手势」，**不发事件**——`moveStart`/`zoomStart` 都是懒触发：
+等 `move()` 真的改了中心/缩放才发。这样纯点击（Flutter 也会调 onScaleStart）
+不会产生一对空的 start/end。可嵌套（fling 延续手势），只在 0→1 时重置标志。
+- `void endInteraction()` — 手势层在事务结束时调用（onScaleEnd / fling 停止 / 滚轮后）。
+
+只在 1→0 时收尾：期间发过哪个 start 才补对应的 end，没发过就静默。
+- `void emitClick({required Offset point, required LatLng lngLat})` — 手势层在点击命中时调用，派发 `click` 事件。
 - `void move(LatLng center, double zoom)` — Move the camera; syncs the projection delegate and notifies listeners.
+
+同时按前后值 diff 派发语义化事件：中心变→`move`，缩放变→`zoom`
+（手势中首次缩放先补 `zoomStart`）。程序调用与手势走同一条路径，
+所以两种来源都能被监听到。
 - `void panBy(Offset pixelDelta) =>
 move(delegate.panBy(pixelDelta), _zoom)` — Content follows the finger: delegate handles the 1/cos(lat) compensation.
+- `void startAutoRotate({double? speed})` — 开启自动旋转（可顺带改速度）。平面模式下无效。
+- `void stopAutoRotate()`
+- `void setAutoRotateSpeed(double degreesPerSecond)` — 调速（度/秒，负值反向）。0 等于停住但仍是"开启"状态。
+- `void noteUserInteraction()` — 手势层在用户按下/缩放时调用：暂停一会再自动恢复。
+- `bool advanceAutoRotate(double dtSeconds)` — 推进 [dtSeconds] 的旋转，返回是否真的转了（由 `GeoMap` 的 Ticker 驱动）。
 - `void zoomBy(double factor, Offset anchor)` — Pinch: multiply zoom by [factor], keeping [anchor] (screen px) fixed.
 - `void zoomAround(Offset focal, double newZoom)` — Lab-verified anchor zoom (`_zoomAround` + `_anchorCenter`): first-order
 correction for the radius change, then `panCenter` with the view direction.
@@ -470,12 +714,21 @@ correction for the radius change, then `panCenter` with the view direction.
 - `LatLng get center => _center`
 - `double get zoom => _zoom`
 - `Size get viewport => Size(_camera.size.x, _camera.size.y)`
+- `bool get isInGesture => _interactionDepth > 0` — 是否正处于真实用户手势中（含 fling 惯性）。
+
+与「相机发生了变化」是两件事：启动时的 `setViewport`、程序化 `moveTo`
+也会触发相机通知，但用户并没有在拖图。瓦片层的交互期降级（overzoom）
+必须用这个判据，否则冷启动首帧会被误判为交互态、只请求粗层级瓦片。
+- `bool get isAutoRotating => _autoRotate`
+- `double get autoRotateSpeed => _autoRotateSpeed`
 
 ##### 字段
 
 - `MapProjectionDelegate delegate`
 - `double minZoom`
 - `double maxZoom`
+- `static const double maxAutoRotateSpeed = 120` — 自动旋转速度上限（度/秒）。120 ≈ 3 秒一圈，再快就只是闪屏了。
+- `Duration autoRotateResumeDelay = const Duration(milliseconds: 1200)` — 用户交互后暂停多久自动恢复。拖动时不该跟手指抢。
 
 
 ---
@@ -499,6 +752,13 @@ this.minZoom = 1,
 this.maxZoom = 8,
 this.useGlobe = true,
 this.background = const Color(0xFF000000),
+this.showFps = false,
+this.showPerfReport = false,
+this.fpsAlignment = Alignment.bottomLeft,
+this.fpsPadding = const EdgeInsets.only(left: 110, bottom: 16),
+this.autoRotate = false,
+this.autoRotateSpeed = 6,
+this.interactionOverzoomBias = 1,
 })`
 
 ##### 字段
@@ -510,6 +770,35 @@ this.background = const Color(0xFF000000),
 - `final bool useGlobe` — true = 正交球面（3D）；false = Web Mercator 平面（2D）。
 切换时 center/zoom 连续（经 delegate 的 anchorCenter 各自实现）。
 - `final Color background`
+- `final bool autoRotate` — 初始化后是否自动旋转（**仅球体模式**；平面模式会忽略）。
+
+运行时用 `GeoMapController.startAutoRotate()` / `stopAutoRotate()` /
+`setAutoRotateSpeed()` 控制，这里只是初始值。
+- `final double autoRotateSpeed` — 自动旋转速度（度/秒，正值向东）。6 ≈ 一分钟一圈。
+- `final bool showFps` — 是否在地图组件内显示实时帧率叠加层（调试 / 性能分析用）。
+
+默认 false：叠加层不挂载，零开销。开启后由 [FpsOverlay] 用 Ticker 持续
+心跳测帧，关闭时（或被移除时）Ticker 停止，不再产生额外帧。
+- `final AlignmentGeometry fpsAlignment` — FPS 叠加层在地图内的对齐位置（仅在 [showFps] 为 true 时生效）。
+
+默认左下角：与 app 的缩放条/归属条错开。若宿主在底部铺了自己的面板
+（如示例的配置面板），务必改成 [Alignment.topRight] 之类，否则读数会被
+面板挡住，看起来像「开了但没显示」。
+- `final EdgeInsetsGeometry fpsPadding` — FPS 叠加层距对齐边的内边距（配合 [fpsAlignment] 避开其它悬浮 UI）。
+- `final bool showPerfReport` — 是否显示**性能报表**（比 [showFps] 详细：单帧 build/raster、MVT 绘制、
+瓦片 fetch/decode 耗时、jank 计数、瓦片就绪度）。
+
+与 [showFps] 互斥——报表本身已含 FPS，两个都开只会叠两张表、并跑两个
+Ticker。位置复用 [fpsAlignment] / [fpsPadding]。
+- `final int interactionOverzoomBias` — 相机交互期（拖动 / 缩放）数据瓦片下压级数，类似 MapLibre `overscaledZ`。
+
+- `0`：关闭，始终用当前 zoom 的瓦片（最清晰，最卡）
+- `1`：粗一级，瓦片数约 1/4（库默认，保守）
+- `2`：粗两级，瓦片数约 1/16（App 默认；OHOS 实测 pan/zoom
+fps 31→66、jank 75%→32%、mesh 13.6ms→3.4ms）
+- `3`：更省，但拖动时更糊
+
+只影响交互过程；停下 120ms 后自动恢复完整细节。
 
 
 ---
@@ -517,7 +806,7 @@ this.background = const Color(0xFF000000),
 #### `GeoMapPopup` （类）
 
 ```dart
-class GeoMapPopup extends StatelessWidget
+class GeoMapPopup extends StatefulWidget
 ```
 
 把 [GeoMapPopupController] 的显隐状态接到 [GeoAnchoredPopup] 上。
@@ -543,7 +832,7 @@ this.anchorSide = PopupAnchor.bottom,
 ##### 方法
 
 - `final Widget Function(BuildContext context, LatLng anchor) builder` — 业务内容构造器：给定锚点，返回卡片。
-- `Widget build(BuildContext context)`
+- `State<GeoMapPopup> createState() => _GeoMapPopupState()`
 
 ##### 字段
 
@@ -808,10 +1097,62 @@ Returns the query result so the host can reuse it for its own reactions
 而不是让 `notifyListeners()` 抛 assert 打断整条手势链路。
 - `Size get activeCardSize => _active?.binding.cardSize ?? const Size(280, 240)` — The open card's maximum size, for keepOut clamping.
 - `PopupAnchor get activeAnchor => _active?.binding.anchor ?? PopupAnchor.bottom` — The open card's anchor side (nine-grid).
+- `GeoQueryHit? get activeHit => _active?.hit` — The hit that opened the current popup, or `null` when nothing is open.
+
+Hosts use it for business reactions tied to the winning hit (e.g. "the
+selected typhoon track point must follow the tapped one").
+- `String? get activeSourceId => _active?.sourceId` — The source id of the current popup, or `null` when nothing is open.
 
 ##### 字段
 
 - `final GeoMapPopupController geoPopup`
+
+
+---
+
+#### `GeoSourceHandle` （类）
+
+```dart
+class GeoSourceHandle
+```
+
+A per-source view over a [GeoFeatureRegistry].
+
+Lets hosts write `registry.getSource('point')?.setData(points)` in the same
+shape as `map.getSource('point').setData(...)` without exposing the whole
+registry's surface.
+
+
+**成员**
+
+
+##### 构造
+
+- `GeoSourceHandle._(this._registry, this.sourceId)`
+
+##### 方法
+
+- `List<GeoJsonFeature> getData() => _registry.getData(sourceId)`
+- `void setData(List<GeoJsonFeature> features) =>
+_registry.setData(sourceId, features)`
+- `bool updateData(GeoSourceDiff diff) =>
+_registry.updateData(sourceId, diff)`
+- `Map<String, Object?> getFeatureState(String featureId) =>
+_registry.getFeatureState(sourceId: sourceId, featureId: featureId)`
+- `void setFeatureState(String featureId, Map<String, Object?> state) =>
+_registry.setFeatureState(
+sourceId: sourceId, featureId: featureId, state: state)`
+- `void removeFeatureState({String? featureId, String? key}) =>
+_registry.removeFeatureState(
+sourceId: sourceId, featureId: featureId, key: key)`
+
+##### 取值
+
+- `bool get isEmpty => getData().isEmpty`
+
+##### 字段
+
+- `final String sourceId`
 
 
 ---
@@ -837,6 +1178,20 @@ class GeoStyleController extends ChangeNotifier
 - `void addSource(String id, Map<String, Object?> source) =>
 _set(_document.addSource(id, source))`
 - `void removeSource(String id) => _set(_document.removeSource(id))`
+- `Map<String, Object?>? getSource(String id) => _document.sources[id]` — Look up a style source definition by id (MapLibre `map.getSource`,
+`style.ts:1158-1160`). Returns `null` for an unknown id instead of
+throwing.
+
+Note this returns the **definition** (`{'type': ...}`), not feature data.
+Runtime feature data lives in `GeoFeatureRegistry`; see `getData`.
+- `void addImageSource(String id, ImageSource source)`
+- `void removeImageSource(String id)`
+- `void updateImageSource(String id, ImageSource source)` — Update (or register) the image behind an existing raster layer.
+
+Used when a time-animated layer swaps its frame: the layer id stays the
+same, only the decoded [ui.Image] changes. Like [addImageSource], this
+rebuilds the renderers but does **not** bump [revision], because the
+document itself did not change.
 - `void addLayer(StyleLayer layer, {String? before}) =>
 _set(_document.addLayer(layer, before: before))`
 - `void removeLayer(String id) => _set(_document.removeLayer(id))`
@@ -857,6 +1212,16 @@ _set(_document.setVisibility(id, visibility))`
 
 - `StyleDocument get document => _document`
 - `int get revision => _revision` — Monotonic revision; changes only when the document actually changed.
+- `StyleSpec get spec` — The current spec, cached by [revision].
+
+The renderers compare `StyleSpec` by identity in `shouldRepaint`. Calling
+`document.toSpec()` on every build produced a fresh object and forced a
+repaint even when nothing changed. The cache is invalidated only when a
+mutation bumps [revision], so an unchanged style keeps one identity and a
+changed style produces exactly one new one.
+- `Map<String, ImageSource> get imageSources => _imageSources` — The images behind `raster` layers, keyed by the source id in the style
+document. Registering or removing one rebuilds the renderers but does
+**not** bump [revision], because the document itself did not change.
 
 
 ---
@@ -934,6 +1299,8 @@ required this.image,
 required this.bounds,
 this.opacity = 0.85,
 this.subdivisions = 24,
+this.mercatorSampling = false,
+this.regionNotifier,
 })`
 
 ##### 方法
@@ -946,6 +1313,8 @@ this.subdivisions = 24,
 - `final LatLngBounds bounds`
 - `final double opacity`
 - `final int subdivisions`
+- `final bool mercatorSampling`
+- `final ValueNotifier<RegionSnapshot>? regionNotifier` — Optional region notifier; the painter subscribes through `repaint`.
 
 
 ---
@@ -1398,7 +1767,7 @@ class MbtilesTileSource implements GlobeRasterSource
 
 ##### 构造
 
-- `MbtilesTileSource._(this.id, this._db, this.minZoom, this.maxZoom)`
+- `MbtilesTileSource._(this.id, this._store, this.minZoom, this.maxZoom)`
 
 ##### 方法
 
@@ -1406,8 +1775,21 @@ class MbtilesTileSource implements GlobeRasterSource
 required String id,
 required String assetPath,
 }) async` — Open (and lazily copy) an MBTiles asset.
+
+Signature is unchanged. Throws [StateError] when the asset is missing or
+the cached copy cannot be repaired — the caller (`FutureProvider` in the
+app) surfaces this as a visible basemap error instead of a silent blank.
+- `static Future<MbtilesTileSource> openFile({
+required String id,
+required String path,
+}) async` — Open an already-on-disk MBTiles file (e.g. one downloaded from the
+network), without copying any asset.
+
+Throws [StateError] when the file is missing or is not a valid MBTiles
+(no `tiles` table/view). The caller owns the returned source and must
+call [dispose] when done.
 - `Future<TileFetchResult> fetch(int z, int x, int y) async`
-- `void dispose() => _db.dispose()`
+- `void dispose() => _store.dispose()`
 
 ##### 取值
 
@@ -1483,6 +1865,85 @@ lastStatusCode, firstFailed)`
 
 ---
 
+#### `MvtFeatureHit` （类）
+
+```dart
+class MvtFeatureHit
+```
+
+一个被查询命中的点要素（对标 MapLibre `querySourceFeatures` 的单条返回）。
+
+位置是瓦片坐标反投影出的 [LatLng]（tile→latlng 与渲染走同一套公式，
+不会出现"图标画在 A 处、查询命中在 B 处"的偏差）。[properties] 是原始
+MVT 属性（键值未做类型转换前的 `Object?`），业务侧按自己的字段名取用。
+
+
+**成员**
+
+
+##### 构造
+
+- `const MvtFeatureHit({required this.position, required this.properties})`
+
+##### 方法
+
+- `String? string(String key)` — 按名取字符串属性（非字符串值返回 `null`，业务侧不必自己判型）。
+- `num? number(String key)` — 按名取数值属性（非数值值返回 `null`）。
+
+##### 字段
+
+- `final LatLng position` — 要素的地理位置（点要素为唯一坐标）。
+- `final Map<String, Object?> properties` — 原始属性表（MVT 语义：string/number/boolean，缺省即无此键）。
+
+
+---
+
+#### `MvtPaintMetrics` （类）
+
+```dart
+class MvtPaintMetrics
+```
+
+Per-frame paint timing for the vector layer, surfaced through the HUD.
+
+Used to quantify the drag/pan optimisation: with retained geometry the
+per-frame `paint` cost should collapse, and `avgPaintMs` drops accordingly.
+Replaced the old full rebuild path when `enableRetainedGeometry` is off, so
+the same HUD number can A/B the two implementations on-device.
+
+
+**成员**
+
+
+##### 构造
+
+- `MvtPaintMetrics._()`
+
+##### 方法
+
+- `static void beginFrame()`
+- `static void endFrame()`
+- `static void recordRetainedHit() => retainedHits++` — Call when a tile's cached `Picture` is reused this frame.
+- `static void recordRetainedMiss() => retainedMisses++` — Call when a tile falls back to the old per-vertex path this frame.
+- `static void reset()`
+
+##### 取值
+
+- `static double get avgPaintMs => _history.isEmpty
+? 0
+: _history.fold(0, (a, b) => a + b) / _history.length`
+
+##### 字段
+
+- `static int lastPaintMs = 0`
+- `static int maxPaintMs = 0`
+- `static int frames = 0`
+- `static int retainedHits = 0`
+- `static int retainedMisses = 0`
+
+
+---
+
 #### `MvtVectorLayer` （类）
 
 ```dart
@@ -1505,10 +1966,15 @@ required this.source,
 this.style,
 this.controller,
 this.opacity = 1.0,
-this.maxCachedTiles = 160,
+this.maxCachedTiles = 256,
 this.renderWorldCopies = true,
 this.sprite,
+this.imageSources,
 this.onDiagnostics,
+this.onFeaturesChanged,
+this.sourceLayer,
+this.regionNotifier,
+this.regionPolicy = RegionPolicy.standard,
 }) : assert(style != null || controller != null,
 'provide either style or controller')`
 
@@ -1522,13 +1988,260 @@ this.onDiagnostics,
 - `final StyleSpec? style` — A static style. Ignored when [controller] is provided.
 - `final GeoStyleController? controller` — A runtime style controller (M1.4); the layer rebuilds on notify.
 - `final double opacity`
-- `final int maxCachedTiles`
+- `final int maxCachedTiles` — 解码缓存上限。
+
+高缩放一屏就有 60~90 块，加上平移历史，160 太小——设备实测恒满
+（`cache 160/160`）且累计淘汰 818 次，其中 20 次淘汰的是**仍在屏幕上**的
+瓦片，导致反复重取 + 重解（`decode ×1138`）。每块解码后约 30~60KB，
+256 大约是 12MB，手机上可接受。
 - `final bool renderWorldCopies` — Draw the world once per visible copy when panning past ±180°.
 
 Defaults to `true` (MapLibre's `renderWorldCopies`). Set `false` for a
 fixed single-world view: off-screen data is clipped instead of repeated.
+- `final Map<String, ImageSource>? imageSources` — Runtime images behind `raster` layers (A2). When a controller is used its
+registry wins; this field also lets a static style supply images directly.
 - `final SpriteAtlas? sprite` — Icons for `icon-image`; without one the labels are still drawn.
 - `final ValueChanged<MvtDiagnostics>? onDiagnostics` — Called after a frame when the diagnostics change (for a debug HUD).
+- `final ValueChanged<List<MvtFeatureHit>>? onFeaturesChanged` — 视口内点要素查询（对标 MapLibre `querySourceFeatures`）。
+
+每帧解码缓存有变 / 相机平移缩放后，把 [sourceLayer] 的**已解码点要素**
+反投影成 [MvtFeatureHit] 列表（跨瓦片按坐标去重）推给调用方。业务侧
+（如 VOR/NDB 信息卡、des 中点标注）据此自绘 marker，不用弹窗。
+
+只在图层自身 build（相机变 / 瓦片到）时推送，相机静止且无新瓦片时不重复
+推送，与 `onDiagnostics` 同走 postFrame 语义（不在 build 中改状态）。
+- `final String? sourceLayer` — [onFeaturesChanged] 查询的目标 source-layer 名（MVT 里的 `layer.name`，
+如 `'airwayRoutes'`）。未提供 [onFeaturesChanged] 时本字段无意义。
+- `final ValueNotifier<RegionSnapshot>? regionNotifier` — Optional region notifier. Tile selection is restricted to tiles whose
+geographic bounds intersect the region bbox; precise per-feature clipping
+remains a raster/GeoJSON-level capability.
+- `final RegionPolicy regionPolicy` — Per-layer region semantics (see [RegionPolicy]).
+
+
+---
+
+#### `RegionClipCache` （类）
+
+```dart
+class RegionClipCache
+```
+
+Caches one clip path per `region + camera + viewport` combination.
+
+When [pathFor] receives an `owner` (the per-key `ValueNotifier`), the cache
+is shared across every painter bound to that notifier via an [Expando], so
+ten weather layers referencing the same region project the rings once.
+
+
+**成员**
+
+
+##### 方法
+
+- `ui.Path? pathFor(
+RegionSnapshot? region,
+MapCamera camera,
+ui.Size size, {
+Object? owner,
+})`
+
+
+---
+
+#### `RegionController` （类）
+
+```dart
+class RegionController extends ChangeNotifier
+```
+
+
+**成员**
+
+
+##### 构造
+
+- `RegionController({this.isolateVertexThreshold = 500})`
+
+##### 方法
+
+- `ValueNotifier<RegionSnapshot> region(String key) =>
+_regions.putIfAbsent(key, () {
+final notifier = ValueNotifier<RegionSnapshot>(
+RegionSnapshot(
+key: key,
+revision: 0,
+enabled: false,
+bounds: _worldBounds,
+),
+);
+_regions[key] = notifier;
+return notifier;
+})`
+- `RegionSnapshot? snapshot(String key) => _regions[key]?.value`
+- `void setRegion(
+String key, {
+required RegionInput input,
+bool enabled = true,
+})` — Publish a region immediately. Identity is stable when nothing changed.
+- `Future<void> setRegionAsync(
+String key, {
+required RegionInput input,
+bool enabled = true,
+}) async` — Heavy-input variant. Stale isolate results are discarded by generation.
+- `void setEnabled(String key, bool enabled)`
+- `void bindSource(String sourceId, String regionKey)` — Bind a feature source to a region key so hit-testing can mirror painting.
+- `String? regionKeyForSource(String sourceId) => _sourceBindings[sourceId]`
+- `RegionSnapshot? snapshotForSource(String sourceId)`
+- `void dispose()`
+
+##### 取值
+
+- `int get revision => _revision`
+- `Iterable<String> get keys => _regions.keys`
+
+##### 字段
+
+- `final int isolateVertexThreshold` — Above this many ring vertices, [setRegionAsync] normalises in an isolate.
+
+
+---
+
+#### `RegionPolicy` （类）
+
+```dart
+class RegionPolicy
+```
+
+
+**成员**
+
+
+##### 构造
+
+- `const RegionPolicy({
+this.featureTest = RegionFeatureTest.contains,
+this.clipGeometry = true,
+this.filterSymbols = true,
+this.clipSymbols = false,
+this.tileRoi = true,
+})`
+
+##### 方法
+
+- `RegionPolicy copyWith({
+RegionFeatureTest? featureTest,
+bool? clipGeometry,
+bool? filterSymbols,
+bool? clipSymbols,
+bool? tileRoi,
+}) =>
+RegionPolicy(
+featureTest: featureTest ?? this.featureTest,
+clipGeometry: clipGeometry ?? this.clipGeometry,
+filterSymbols: filterSymbols ?? this.filterSymbols,
+clipSymbols: clipSymbols ?? this.clipSymbols,
+tileRoi: tileRoi ?? this.tileRoi,
+)`
+- `bool operator ==(Object other) =>
+other is RegionPolicy &&
+other.featureTest == featureTest &&
+other.clipGeometry == clipGeometry &&
+other.filterSymbols == filterSymbols &&
+other.clipSymbols == clipSymbols &&
+other.tileRoi == tileRoi`
+
+##### 取值
+
+- `int get hashCode =>
+Object.hash(featureTest, clipGeometry, filterSymbols, clipSymbols, tileRoi)`
+
+##### 字段
+
+- `final RegionFeatureTest featureTest` — Feature-level rejection mode (vector layers / MVT buckets).
+- `final bool clipGeometry` — Clip fill/line/raster output to the projected region path.
+- `final bool filterSymbols` — Filter symbols by their anchor point (exact when featureTest=contains).
+- `final bool clipSymbols` — Pixel-clip symbols too. Off by default to avoid half labels.
+- `final bool tileRoi` — Restrict MVT tile selection to tiles intersecting the region bbox.
+- `static const RegionPolicy standard = RegionPolicy()` — Default: feature containment (points exact) + pixel clip, no symbol clip.
+- `static const RegionPolicy boundsOnly = RegionPolicy(
+featureTest: RegionFeatureTest.bounds,
+clipGeometry: false,
+filterSymbols: false,
+)` — Coarse preview: bbox-only filtering, no pixel clip.
+- `static const RegionPolicy filterOnly = RegionPolicy(
+featureTest: RegionFeatureTest.contains,
+clipGeometry: false,
+)` — Filter features but do not clip crossing geometry.
+- `static const RegionPolicy clipOnly = RegionPolicy(
+featureTest: RegionFeatureTest.none,
+clipGeometry: true,
+filterSymbols: false,
+)` — Pure visual mask: keep all features, clip fill/line/raster paint.
+- `static const RegionPolicy strict = RegionPolicy(clipSymbols: true)` — Strict visual: filter + clip everything, including symbols.
+
+
+---
+
+#### `RegionScope` （类）
+
+```dart
+class RegionScope extends InheritedNotifier<ValueNotifier<RegionSnapshot>>
+```
+
+Makes a per-key region notifier available to a small subtree.
+
+Prefer passing the notifier directly to engine layers. Use this scope only
+for business widgets that need to *read* region state (legend, switches…).
+
+
+**成员**
+
+
+##### 构造
+
+- `const RegionScope({
+super.key,
+required ValueNotifier<RegionSnapshot> notifier,
+required super.child,
+}) : super(notifier: notifier)`
+
+##### 方法
+
+- `static RegionSnapshot? maybeOf(BuildContext context, {bool listen = true})`
+
+
+---
+
+#### `RegionSelector` （类）
+
+```dart
+class RegionSelector<T> extends StatefulWidget
+```
+
+Rebuilds only when [selector] produces a different value.
+
+
+**成员**
+
+
+##### 构造
+
+- `const RegionSelector({
+super.key,
+required this.notifier,
+required this.selector,
+required this.builder,
+})`
+
+##### 方法
+
+- `final T Function(RegionSnapshot snapshot) selector`
+- `final Widget Function(BuildContext context, T value) builder`
+- `State<RegionSelector<T>> createState() => _RegionSelectorState<T>()`
+
+##### 字段
+
+- `final ValueNotifier<RegionSnapshot> notifier`
 
 
 ---
@@ -1547,7 +2260,7 @@ class SphericalGeometry extends TileGeometry
 
 ##### 构造
 
-- `const SphericalGeometry({
+- `SphericalGeometry({
 required this.projector,
 required this.scheme,
 this.meshBuilder,
@@ -1603,7 +2316,7 @@ required List<int> imageBytes,
 
 Returns `null` when the image cannot be decoded — the caller keeps drawing
 labels and simply drops the icons, which is better than losing the layer.
-- `void dispose() => image.dispose()`
+- `void dispose()`
 
 ##### 取值
 
@@ -1636,6 +2349,10 @@ this.controller,
 required this.features,
 this.opacity = 1.0,
 this.sprite,
+this.imageSources,
+this.registry,
+this.regionNotifier,
+this.regionPolicy = RegionPolicy.standard,
 })  : sources = null,
 assert(style != null || controller != null,
 'provide either style or controller')`
@@ -1646,6 +2363,10 @@ this.controller,
 required Map<String, List<GeoJsonFeature>> this.sources,
 this.opacity = 1.0,
 this.sprite,
+this.imageSources,
+this.registry,
+this.regionNotifier,
+this.regionPolicy = RegionPolicy.standard,
 })  : features = const [],
 assert(style != null || controller != null,
 'provide either style or controller')` — Multi-source variant: each style layer draws only `sources[layer.source]`.
@@ -1666,6 +2387,22 @@ source, which reads as a stray outline in the wrong colour.
 - `final Map<String, List<GeoJsonFeature>>? sources` — Features keyed by style source id (see [StyleVectorLayer.ofSources]).
 - `final double opacity`
 - `final SpriteAtlas? sprite` — Icons for `icon-image`; without one the labels are still drawn.
+- `final Map<String, ImageSource>? imageSources` — Runtime images behind `raster` layers (A2). When a controller is used its
+registry wins; this field also lets a static style supply images directly.
+- `final GeoFeatureRegistry? registry` — Optional runtime data source.
+
+When set, feature data comes from [GeoFeatureRegistry.sourcesView] and
+per-feature `["feature-state", ...]` expressions read
+[GeoFeatureRegistry.getFeatureState]. This makes one `setData` call drive
+rendering, hit-testing and repainting together — the renderer can no
+longer disagree with `queryFeatures`.
+
+Leaving it `null` keeps the original declarative behaviour exactly:
+[features] / [sources] are used and no notifier is subscribed.
+- `final ValueNotifier<RegionSnapshot>? regionNotifier` — Optional per-key region notifier. The painter subscribes via
+`CustomPainter.repaint`, so a region change repaints without rebuilding
+this widget subtree.
+- `final RegionPolicy regionPolicy` — Per-layer semantics: feature test, pixel clip, symbol handling.
 
 
 ---
@@ -1785,7 +2522,7 @@ cap, so the arc wraps the pole): **one** strip, one image. Drawing a
 wedge per column there meant 4096 meshes per frame, each with a
 different picture, i.e. a sunburst across the whole viewport.
 - `double fadeOpacity(TileImage image, int now) =>
-selfFadeOpacity(image.loadedAt, now, fadeDurationMs)` — Linear self-fade opacity (0→1) for [image] at wall-clock [now].
+selfFadeOpacity(image.loadedAt, now, effectiveFadeDurationMs)` — Linear self-fade opacity (0→1) for [image] at wall-clock [now].
 
 A `null` [TileImage.loadedAt] (e.g. a pre-cached image) is always 1. This
 is the raster-only "load fade" of MapLibre — a tile is blended in from
@@ -1809,6 +2546,16 @@ as zooming until [zoomSettleMs] after the last change.
 is rebuilt. Also reclaims stuck queue entries and pumps the queue once.
 - `void markRendered(TileKey key) => _policy.addRenderTile(keyOf(key))` — Mark a tile as drawn this frame (protects it from eviction).
 - `void commitFrame(List<TileDraw> draws)` — Promote the current frame's draws to the "previous" underlay.
+- `void scheduleRetryIfNeeded({required bool hasMissing})` — 本帧仍有缺失瓦片时调用：安排一次延时重绘，让图层重算可见集并重试。
+
+瓦片请求只发生在 `TileLayer.paint` 里（缺 key → 入队 → 派发）。若首批
+请求全部失败——典型是冷启动时 mbtiles 还在拷贝/打开、栅格源尚未就绪——
+而相机此后不再变化，就**再没有任何东西触发 paint**：地图会一直黑着，
+直到用户拖动（拖动 = 相机变化 = 重绘）。这与 MapLibre「缺少瓦片时保持
+triggerRepaint」同义，也是"冷启动黑屏、动一下就出来"的根因。
+
+退避：200 → 400 → 800 → 1600 → 1600 → 1600 ms，最多 6 次；某帧不再
+缺瓦片即复位。上限保证源真 404 时不会无限重绘。
 - `void noteCameraChange({required bool interacting})` — Note a camera interaction (used for the request debounce).
 - `void invalidate()` — Drop in-flight results of an older camera generation, and clear queued
 requests that belong to the old view.
@@ -1824,17 +2571,26 @@ requests that belong to the old view.
 - `int get queuedCount => _scheduler.pendingCount`
 - `int get requestedCount => _requested.length`
 - `int get previousDrawCount => _previousDraws.length`
+- `int get effectiveFadeDurationMs =>
+fadeDurationOverrideMs ?? fadeDurationMs` — 生效的淡入时长。
 - `int? get crossFadeFromZoom => _crossFadeFrom` — The level currently being faded *from*, or null when not cross-fading.
 - `bool get isZooming => _nowMs < _zoomingUntilMs` — Whether the camera is currently zooming (within [zoomSettleMs] of the last
 zoom change). Drives [planTileRequest]'s `suspendAncestors`.
 - `List<TileDraw> get previousDraws =>
 _previousDraws.where(isLive).toList(growable: false)` — The draw commands of the previous frame (still cached ones only).
+- `bool get isInteracting => cameraInteracting`
 
 ##### 字段
 
 - `final GlobeRasterSource source`
 - `static const int fadeDurationMs = 300` — Self-fade window for a freshly decoded raster tile (ms). Mirrors
 MapLibre's `fadeDuration` (default 300).
+- `int? fadeDurationOverrideMs` — 覆盖淡入时长（`null` = 用 [fadeDurationMs]）。
+
+由 `TileLayer` 每帧按**相机速度**设置：快速拖动/自动旋转时置 0。
+原因很实际——300ms 的淡入意味着"新瓦片以半透明逐渐显影"，画面静止时是优点，
+但画面在动时，一圈正在淡入的瓦片连起来就是**拖影**（实测自动旋转调快后
+非常明显）。运动时直接不淡入，宁可"啪"一下出现，也不要糊成一片。
 - `static const int crossFadeDurationMs = 300` — Duration of a zoom-level cross-fade (ms). Mirrors MapLibre's
 `fadeDuration`-based zoom transition between a parent and its child.
 - `VoidCallback? onCrossFadeStart` — Notifies the host when a new zoom transition starts, so it can begin the
@@ -1842,6 +2598,9 @@ per-frame repaint loop even while the camera is otherwise stationary.
 - `static const int zoomSettleMs = 250` — How long after the last zoom change the camera is still treated as
 "zooming" (ms). Long enough to cover a continuous pinch, short enough to
 resume parent requests promptly after the finger lifts.
+- `static bool cameraInteracting = false` — 当前是否有任意 GeoMap 正在交互。栅格层与 MVT 层都据此在交互期降低
+数据层级（MapLibre `overscaledZ` 思路）；停下 debounceMillis 后自动恢复。
+- `static int interactionZoomBias = 1` — 交互期数据层级下压几级。1 = 粗一级（瓦片数约 1/4）；2 = 粗两级。
 
 
 ---
@@ -1860,7 +2619,7 @@ abstract class TileGeometry
 
 ##### 构造
 
-- `const TileGeometry()`
+- `TileGeometry()`
 
 ##### 方法
 
@@ -2004,13 +2763,33 @@ ancestorDz = 0`
 
 ### 枚举（Enums）
 
-`DebugTilesMode`, `PopupAnchor`, `TileLayerMode`
+`DebugTilesMode`, `GeoJsonRenderPreset`, `PopupAnchor`, `RegionFeatureTest`, `TileLayerMode`
 
 #### `DebugTilesMode` （枚举）
 
 ```dart
 enum DebugTilesMode
 ```
+
+
+---
+
+#### `GeoJsonRenderPreset` （枚举）
+
+```dart
+enum GeoJsonRenderPreset
+```
+
+渲染策略预设。
+
+
+**成员**
+
+
+##### 枚举值
+
+- `visualFidelity`
+- `fastLoad`
 
 
 ---
@@ -2040,6 +2819,27 @@ enum PopupAnchor
 - `topRight`
 - `bottomLeft`
 - `bottomRight`
+
+
+---
+
+#### `RegionFeatureTest` （枚举）
+
+```dart
+enum RegionFeatureTest
+```
+
+How vector features are tested against the region.
+
+
+**成员**
+
+
+##### 枚举值
+
+- `none`
+- `bounds`
+- `contains`
 
 
 ---
@@ -2212,7 +3012,7 @@ picked (the far side of the globe, or a non-finite coordinate).
 
 ### 类（Classes）
 
-`Expr`, `ExpressionContext`, `GeoEngineTuning`, `GeoJsonFeature`, `GeoJsonGeometry`, `GeoTileSource`, `LineStringGeometry`, `MultiLineStringGeometry`, `MultiPolygonGeometry`, `PointGeometry`, `PolygonGeometry`, `PropertyValue`, `SpriteIcon`, `SpriteIndex`, `StyleColor`, `StyleDocument`, `StyleLayer`, `StyleSpec`, `TileFetchResult`
+`Expr`, `ExpressionContext`, `GeoBounds`, `GeoEngineTuning`, `GeoJsonFeature`, `GeoJsonGeometry`, `GeoTileSource`, `LineStringGeometry`, `MultiLineStringGeometry`, `MultiPolygonGeometry`, `PointGeometry`, `PolygonGeometry`, `PropertyValue`, `RegionInput`, `RegionSnapshot`, `SpriteIcon`, `SpriteIndex`, `StyleColor`, `StyleDocument`, `StyleLayer`, `StyleSpec`, `TileFetchResult`
 
 #### `Expr` （类）
 
@@ -2263,6 +3063,7 @@ class ExpressionContext
 required this.zoom,
 this.properties = const {},
 this.variables = const {},
+this.featureState = const {},
 })`
 
 ##### 字段
@@ -2270,6 +3071,46 @@ this.variables = const {},
 - `final double zoom`
 - `final Map<String, Object?> properties`
 - `final Map<String, Object?> variables` — Bindings introduced by [`let`] expressions.
+- `final Map<String, Object?> featureState` — Runtime state for the current feature (`["feature-state", key]`).
+
+Kept separate from [properties]: state is owned by the host, is not part
+of the GeoJSON payload, and changes without replacing the feature. Empty
+by default so every pre-existing caller keeps its old behaviour.
+
+
+---
+
+#### `GeoBounds` （类）
+
+```dart
+class GeoBounds
+```
+
+
+**成员**
+
+
+##### 构造
+
+- `const GeoBounds({
+required this.south,
+required this.west,
+required this.north,
+required this.east,
+})`
+
+##### 方法
+
+- `bool contains(double lat, double lng) =>
+lat >= south && lat <= north && lng >= west && lng <= east`
+- `String toString() => 'GeoBounds($south,$west,$north,$east)'`
+
+##### 字段
+
+- `final double south`
+- `final double west`
+- `final double north`
+- `final double east`
 
 
 ---
@@ -2585,6 +3426,88 @@ class PropertyValue
 
 ---
 
+#### `RegionInput` （类）
+
+```dart
+class RegionInput
+```
+
+Producer input. Heavy inputs can be normalised in an isolate before the
+controller creates a [RegionSnapshot].
+
+
+**成员**
+
+
+##### 构造
+
+- `const RegionInput({
+required this.bounds,
+this.rings = const <List<LatLng>>[],
+})`
+
+##### 字段
+
+- `final GeoBounds bounds`
+- `final List<List<LatLng>> rings`
+
+
+---
+
+#### `RegionSnapshot` （类）
+
+```dart
+class RegionSnapshot
+```
+
+Immutable runtime region state published by `RegionController`.
+
+
+**成员**
+
+
+##### 构造
+
+- `const RegionSnapshot({
+required this.key,
+required this.revision,
+required this.enabled,
+required this.bounds,
+this.rings = const <List<LatLng>>[],
+})`
+
+##### 方法
+
+- `bool intersectsBounds(GeoBounds other) =>
+enabled && _boundsOverlap(bounds, other)` — Whether [other] overlaps this region (bbox stage).
+- `bool containsPoint(LatLng point)` — Exact point test. Falls back to bbox containment when no rings exist.
+- `bool intersectsGeometry(GeoJsonGeometry geometry)` — Conservative geometry test used by both the painter and hit-testing.
+
+Points are tested exactly. Lines and polygons use bbox overlap so a
+weather polygon crossing the corridor is never dropped just because all
+of its vertices lie outside the corridor.
+- `bool sameAs(RegionSnapshot other) =>
+key == other.key &&
+enabled == other.enabled &&
+_boundsSame(bounds, other.bounds) &&
+_ringsSame(rings, other.rings)`
+
+##### 取值
+
+- `bool get hasPolygon => rings.isNotEmpty`
+
+##### 字段
+
+- `final String key`
+- `final int revision`
+- `final bool enabled`
+- `final GeoBounds bounds` — Coarse geographic bounds. Always present, even without polygon rings.
+- `final List<List<LatLng>> rings` — Optional GeoJSON-style rings: first ring is the outer ring, the rest are
+holes. Longitudes may be unwrapped by the producer to keep ±180° intact.
+
+
+---
+
 #### `SpriteIcon` （类）
 
 ```dart
@@ -2840,7 +3763,12 @@ filter: filter ?? this.filter,
 
 ##### 取值
 
-- `bool get isSupported => type == 'fill' || type == 'line' || type == 'symbol'` — Whether the M1 renderer can draw this layer type.
+- `bool get isSupported =>
+type == 'background' ||
+type == 'fill' ||
+type == 'line' ||
+type == 'symbol' ||
+type == 'raster'` — Whether the M1 renderer can draw this layer type.
 
 ##### 字段
 
@@ -3022,13 +3950,24 @@ zoom 可选，因此没有相机的调用方（测试、从不提及 `[\"zoom\"]
 
 ### 函数（Functions）
 
-`compileFilter`, `normalizeRingWinding`, `parseGeoJsonFeatures`, `pointInMultiPolygon`, `pointInPolygon`, `pointInRing`, `ringSignedArea`, `splitRingAtSeam`, `unwrapLongitudes`
+`compileFilter`, `geometryBounds`, `normalizeRingWinding`, `parseGeoJsonFeatures`, `pointInMultiPolygon`, `pointInPolygon`, `pointInRing`, `prepareRegionInput`, `ringSignedArea`, `splitRingAtSeam`, `unwrapLongitudes`
 
 #### `compileFilter` （函数）
 
 ```dart
 FeaturePredicate compileFilter(Object? json)
 ```
+
+
+---
+
+#### `geometryBounds` （函数）
+
+```dart
+GeoBounds? geometryBounds(GeoJsonGeometry geometry)
+```
+
+Geographic bounding box of a GeoJSON geometry, or `null` when empty.
 
 
 ---
@@ -3104,6 +4043,18 @@ bool includeBoundary = true,
 [point] 是否落在闭合环 [ring] 内。
 
 使用奇偶规则，因此环的绕向无关。`includeBoundary` 决定恰好落在边上的点是否算内部（默认：算）。顶点少于三个的环返回 `false`。
+
+
+---
+
+#### `prepareRegionInput` （函数）
+
+```dart
+RegionInput prepareRegionInput(RegionInput input)
+```
+
+Normalise rings in a background isolate: unwrap longitudes so a ring
+crossing ±180° stays continuous in screen space.
 
 
 ---

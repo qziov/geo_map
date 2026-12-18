@@ -214,7 +214,7 @@
     <div class="brand">geo_map<small>API 参考 · 中文版 · 只列定义</small></div>
     <div class="lib">package:geo_map</div>
     <details open>
-      <summary>类<span class="cnt">43</span></summary>
+      <summary>类<span class="cnt">53</span></summary>
       <ul>
         <li><a href="#gm-AffineGeometry">AffineGeometry</a></li>
         <li><a href="#gm-AnchoredPopupLayout">AnchoredPopupLayout</a></li>
@@ -224,6 +224,8 @@
         <li><a href="#gm-GeoAnchoredPopup">GeoAnchoredPopup</a></li>
         <li><a href="#gm-GeoDiagnostics">GeoDiagnostics</a></li>
         <li><a href="#gm-GeoFeatureRegistry">GeoFeatureRegistry</a></li>
+        <li><a href="#gm-GeoJsonLayer">GeoJsonLayer</a></li>
+        <li><a href="#gm-GeoJsonTileSource">GeoJsonTileSource</a></li>
         <li><a href="#gm-GeoJsonVectorSource">GeoJsonVectorSource</a></li>
         <li><a href="#gm-GeoMap">GeoMap</a></li>
         <li><a href="#gm-GeoMapController">GeoMapController</a></li>
@@ -235,6 +237,7 @@
         <li><a href="#gm-GeoPopupBinding">GeoPopupBinding</a></li>
         <li><a href="#gm-GeoPopupCard">GeoPopupCard</a></li>
         <li><a href="#gm-GeoPopupController">GeoPopupController</a></li>
+        <li><a href="#gm-GeoSourceHandle">GeoSourceHandle</a></li>
         <li><a href="#gm-GeoStyleController">GeoStyleController</a></li>
         <li><a href="#gm-GeoTileDefaults">GeoTileDefaults</a></li>
         <li><a href="#gm-GlobeGestureOverlay">GlobeGestureOverlay</a></li>
@@ -249,7 +252,14 @@
         <li><a href="#gm-LatLngBounds">LatLngBounds</a></li>
         <li><a href="#gm-MbtilesTileSource">MbtilesTileSource</a></li>
         <li><a href="#gm-MvtDiagnostics">MvtDiagnostics</a></li>
+        <li><a href="#gm-MvtFeatureHit">MvtFeatureHit</a></li>
+        <li><a href="#gm-MvtPaintMetrics">MvtPaintMetrics</a></li>
         <li><a href="#gm-MvtVectorLayer">MvtVectorLayer</a></li>
+        <li><a href="#gm-RegionClipCache">RegionClipCache</a></li>
+        <li><a href="#gm-RegionController">RegionController</a></li>
+        <li><a href="#gm-RegionPolicy">RegionPolicy</a></li>
+        <li><a href="#gm-RegionScope">RegionScope</a></li>
+        <li><a href="#gm-RegionSelector">RegionSelector</a></li>
         <li><a href="#gm-SphericalGeometry">SphericalGeometry</a></li>
         <li><a href="#gm-SpriteAtlas">SpriteAtlas</a></li>
         <li><a href="#gm-StyleVectorLayer">StyleVectorLayer</a></li>
@@ -262,10 +272,12 @@
       </ul>
     </details>
     <details open>
-      <summary>枚举<span class="cnt">3</span></summary>
+      <summary>枚举<span class="cnt">5</span></summary>
       <ul>
         <li><a href="#gm-DebugTilesMode">DebugTilesMode</a></li>
+        <li><a href="#gm-GeoJsonRenderPreset">GeoJsonRenderPreset</a></li>
         <li><a href="#gm-PopupAnchor">PopupAnchor</a></li>
+        <li><a href="#gm-RegionFeatureTest">RegionFeatureTest</a></li>
         <li><a href="#gm-TileLayerMode">TileLayerMode</a></li>
       </ul>
     </details>
@@ -289,10 +301,11 @@
     </details>
     <div class="lib">package:geo_map_core</div>
     <details open>
-      <summary>类<span class="cnt">19</span></summary>
+      <summary>类<span class="cnt">22</span></summary>
       <ul>
         <li><a href="#core-Expr">Expr</a></li>
         <li><a href="#core-ExpressionContext">ExpressionContext</a></li>
+        <li><a href="#core-GeoBounds">GeoBounds</a></li>
         <li><a href="#core-GeoEngineTuning">GeoEngineTuning</a></li>
         <li><a href="#core-GeoJsonFeature">GeoJsonFeature</a></li>
         <li><a href="#core-GeoJsonGeometry">GeoJsonGeometry</a></li>
@@ -303,6 +316,8 @@
         <li><a href="#core-PointGeometry">PointGeometry</a></li>
         <li><a href="#core-PolygonGeometry">PolygonGeometry</a></li>
         <li><a href="#core-PropertyValue">PropertyValue</a></li>
+        <li><a href="#core-RegionInput">RegionInput</a></li>
+        <li><a href="#core-RegionSnapshot">RegionSnapshot</a></li>
         <li><a href="#core-SpriteIcon">SpriteIcon</a></li>
         <li><a href="#core-SpriteIndex">SpriteIndex</a></li>
         <li><a href="#core-StyleColor">StyleColor</a></li>
@@ -328,14 +343,16 @@
       </ul>
     </details>
     <details open>
-      <summary>函数<span class="cnt">9</span></summary>
+      <summary>函数<span class="cnt">11</span></summary>
       <ul>
         <li><a href="#core-compileFilter">compileFilter</a></li>
+        <li><a href="#core-geometryBounds">geometryBounds</a></li>
         <li><a href="#core-normalizeRingWinding">normalizeRingWinding</a></li>
         <li><a href="#core-parseGeoJsonFeatures">parseGeoJsonFeatures</a></li>
         <li><a href="#core-pointInMultiPolygon">pointInMultiPolygon</a></li>
         <li><a href="#core-pointInPolygon">pointInPolygon</a></li>
         <li><a href="#core-pointInRing">pointInRing</a></li>
+        <li><a href="#core-prepareRegionInput">prepareRegionInput</a></li>
         <li><a href="#core-ringSignedArea">ringSignedArea</a></li>
         <li><a href="#core-splitRingAtSeam">splitRingAtSeam</a></li>
         <li><a href="#core-unwrapLongitudes">unwrapLongitudes</a></li>
@@ -350,8 +367,8 @@
     只保留<strong>类 / 接口 / 枚举 / 类型定义 / 函数 / 常量</strong>及其签名，不含使用示例。</p>
     <p class="lead">符号说明为源码 <code>///</code> 文档的中文译注；成员级说明保留原文（简洁且引用参数名，便于对照）。</p>
 <h2 id="gm-lib">库 <code>package:geo_map</code></h2>
-<h3 id="gm-grp-class">类（Classes）<span class="cnt">43</span></h3>
-<div class="chips"><a class="chip" href="#gm-AffineGeometry">AffineGeometry</a><a class="chip" href="#gm-AnchoredPopupLayout">AnchoredPopupLayout</a><a class="chip" href="#gm-CapDraw">CapDraw</a><a class="chip" href="#gm-DebugTilesSource">DebugTilesSource</a><a class="chip" href="#gm-FlatTileLayer">FlatTileLayer</a><a class="chip" href="#gm-GeoAnchoredPopup">GeoAnchoredPopup</a><a class="chip" href="#gm-GeoDiagnostics">GeoDiagnostics</a><a class="chip" href="#gm-GeoFeatureRegistry">GeoFeatureRegistry</a><a class="chip" href="#gm-GeoJsonVectorSource">GeoJsonVectorSource</a><a class="chip" href="#gm-GeoMap">GeoMap</a><a class="chip" href="#gm-GeoMapController">GeoMapController</a><a class="chip" href="#gm-GeoMapOptions">GeoMapOptions</a><a class="chip" href="#gm-GeoMapPopup">GeoMapPopup</a><a class="chip" href="#gm-GeoMapPopupController">GeoMapPopupController</a><a class="chip" href="#gm-GeoMapPopupHost">GeoMapPopupHost</a><a class="chip" href="#gm-GeoMapScope">GeoMapScope</a><a class="chip" href="#gm-GeoPopupBinding">GeoPopupBinding</a><a class="chip" href="#gm-GeoPopupCard">GeoPopupCard</a><a class="chip" href="#gm-GeoPopupController">GeoPopupController</a><a class="chip" href="#gm-GeoStyleController">GeoStyleController</a><a class="chip" href="#gm-GeoTileDefaults">GeoTileDefaults</a><a class="chip" href="#gm-GlobeGestureOverlay">GlobeGestureOverlay</a><a class="chip" href="#gm-GlobeImageLayer">GlobeImageLayer</a><a class="chip" href="#gm-GlobeLabel">GlobeLabel</a><a class="chip" href="#gm-GlobePolygonShape">GlobePolygonShape</a><a class="chip" href="#gm-GlobePolyline">GlobePolyline</a><a class="chip" href="#gm-GlobeProjectionDelegate">GlobeProjectionDelegate</a><a class="chip" href="#gm-GlobeTileLayer">GlobeTileLayer</a><a class="chip" href="#gm-GlobeVectorLayer">GlobeVectorLayer</a><a class="chip" href="#gm-HttpTileSource">HttpTileSource</a><a class="chip" href="#gm-LatLngBounds">LatLngBounds</a><a class="chip" href="#gm-MbtilesTileSource">MbtilesTileSource</a><a class="chip" href="#gm-MvtDiagnostics">MvtDiagnostics</a><a class="chip" href="#gm-MvtVectorLayer">MvtVectorLayer</a><a class="chip" href="#gm-SphericalGeometry">SphericalGeometry</a><a class="chip" href="#gm-SpriteAtlas">SpriteAtlas</a><a class="chip" href="#gm-StyleVectorLayer">StyleVectorLayer</a><a class="chip" href="#gm-TileDraw">TileDraw</a><a class="chip" href="#gm-TileEngine">TileEngine</a><a class="chip" href="#gm-TileGeometry">TileGeometry</a><a class="chip" href="#gm-TileImage">TileImage</a><a class="chip" href="#gm-TileLayer">TileLayer</a><a class="chip" href="#gm-TileResolution">TileResolution</a></div>
+<h3 id="gm-grp-class">类（Classes）<span class="cnt">53</span></h3>
+<div class="chips"><a class="chip" href="#gm-AffineGeometry">AffineGeometry</a><a class="chip" href="#gm-AnchoredPopupLayout">AnchoredPopupLayout</a><a class="chip" href="#gm-CapDraw">CapDraw</a><a class="chip" href="#gm-DebugTilesSource">DebugTilesSource</a><a class="chip" href="#gm-FlatTileLayer">FlatTileLayer</a><a class="chip" href="#gm-GeoAnchoredPopup">GeoAnchoredPopup</a><a class="chip" href="#gm-GeoDiagnostics">GeoDiagnostics</a><a class="chip" href="#gm-GeoFeatureRegistry">GeoFeatureRegistry</a><a class="chip" href="#gm-GeoJsonLayer">GeoJsonLayer</a><a class="chip" href="#gm-GeoJsonTileSource">GeoJsonTileSource</a><a class="chip" href="#gm-GeoJsonVectorSource">GeoJsonVectorSource</a><a class="chip" href="#gm-GeoMap">GeoMap</a><a class="chip" href="#gm-GeoMapController">GeoMapController</a><a class="chip" href="#gm-GeoMapOptions">GeoMapOptions</a><a class="chip" href="#gm-GeoMapPopup">GeoMapPopup</a><a class="chip" href="#gm-GeoMapPopupController">GeoMapPopupController</a><a class="chip" href="#gm-GeoMapPopupHost">GeoMapPopupHost</a><a class="chip" href="#gm-GeoMapScope">GeoMapScope</a><a class="chip" href="#gm-GeoPopupBinding">GeoPopupBinding</a><a class="chip" href="#gm-GeoPopupCard">GeoPopupCard</a><a class="chip" href="#gm-GeoPopupController">GeoPopupController</a><a class="chip" href="#gm-GeoSourceHandle">GeoSourceHandle</a><a class="chip" href="#gm-GeoStyleController">GeoStyleController</a><a class="chip" href="#gm-GeoTileDefaults">GeoTileDefaults</a><a class="chip" href="#gm-GlobeGestureOverlay">GlobeGestureOverlay</a><a class="chip" href="#gm-GlobeImageLayer">GlobeImageLayer</a><a class="chip" href="#gm-GlobeLabel">GlobeLabel</a><a class="chip" href="#gm-GlobePolygonShape">GlobePolygonShape</a><a class="chip" href="#gm-GlobePolyline">GlobePolyline</a><a class="chip" href="#gm-GlobeProjectionDelegate">GlobeProjectionDelegate</a><a class="chip" href="#gm-GlobeTileLayer">GlobeTileLayer</a><a class="chip" href="#gm-GlobeVectorLayer">GlobeVectorLayer</a><a class="chip" href="#gm-HttpTileSource">HttpTileSource</a><a class="chip" href="#gm-LatLngBounds">LatLngBounds</a><a class="chip" href="#gm-MbtilesTileSource">MbtilesTileSource</a><a class="chip" href="#gm-MvtDiagnostics">MvtDiagnostics</a><a class="chip" href="#gm-MvtFeatureHit">MvtFeatureHit</a><a class="chip" href="#gm-MvtPaintMetrics">MvtPaintMetrics</a><a class="chip" href="#gm-MvtVectorLayer">MvtVectorLayer</a><a class="chip" href="#gm-RegionClipCache">RegionClipCache</a><a class="chip" href="#gm-RegionController">RegionController</a><a class="chip" href="#gm-RegionPolicy">RegionPolicy</a><a class="chip" href="#gm-RegionScope">RegionScope</a><a class="chip" href="#gm-RegionSelector">RegionSelector</a><a class="chip" href="#gm-SphericalGeometry">SphericalGeometry</a><a class="chip" href="#gm-SpriteAtlas">SpriteAtlas</a><a class="chip" href="#gm-StyleVectorLayer">StyleVectorLayer</a><a class="chip" href="#gm-TileDraw">TileDraw</a><a class="chip" href="#gm-TileEngine">TileEngine</a><a class="chip" href="#gm-TileGeometry">TileGeometry</a><a class="chip" href="#gm-TileImage">TileImage</a><a class="chip" href="#gm-TileLayer">TileLayer</a><a class="chip" href="#gm-TileResolution">TileResolution</a></div>
 <section class="symbol" id="gm-AffineGeometry">
 <h4 class="sym"><span class="nm">AffineGeometry</span><span class="badge">类</span></h4>
 <pre class="sig"><code>class AffineGeometry extends TileGeometry</code></pre>
@@ -360,7 +377,7 @@
 <h5>成员</h5>
 <h6>构造</h6>
 <ul>
-<li><code>const AffineGeometry({required this.scheme})</code></li>
+<li><code>AffineGeometry({required this.scheme})</code></li>
 </ul>
 <h6>方法</h6>
 <ul>
@@ -535,7 +552,10 @@
 <h6>字段</h6>
 <ul>
 <li><code>final GeoMapController controller</code></li>
-<li><code>final LatLng anchor</code></li>
+<li><code>final LatLng? anchor</code> <span class="mdoc">锚点；<code>null</code> 表示强制隐藏。
+
+隐藏时仍返回同一个 <code>Positioned</code> + <code>Offstage</code> 结构，只切 <code>offstage</code>，
+以免 Stack 子节点在两种 RenderObject 之间翻转（见 [build] 注释）。</span></li>
 <li><code>final Widget child</code></li>
 <li><code>final EdgeInsets keepOut</code></li>
 <li><code>final Size cardSize</code> <span class="mdoc">用于夹取的卡片逻辑尺寸（实际卡片可更小）。</span></li>
@@ -575,12 +595,14 @@
 </section>
 <section class="symbol" id="gm-GeoFeatureRegistry">
 <h4 class="sym"><span class="nm">GeoFeatureRegistry</span><span class="badge">类</span></h4>
-<pre class="sig"><code>class GeoFeatureRegistry</code></pre>
+<pre class="sig"><code>class GeoFeatureRegistry extends ChangeNotifier</code></pre>
 <p>可查询要素的注册表。</p>
 <div class="members">
 <h5>成员</h5>
 <h6>方法</h6>
 <ul>
+<li><code>void attachRegionController(RegionController? controller)</code> <span class="mdoc">Attach the per-map region controller. This only affects queries; painters
+subscribe to their own <code>ValueNotifier&amp;lt;RegionSnapshot&amp;gt;</code>.</span></li>
 <li><pre class="msig"><code>void setSource(
   String sourceId,
   List&lt;GeoJsonFeature&gt; features, {
@@ -588,7 +610,15 @@
   String? layerId,
   double? pointRadiusPx,
   GeoPopupBinding? popup,
-})</code></pre> <span class="mdoc">Register (or replace) the features of one source.
+}) =&gt;
+  _replace(
+  sourceId,
+  features,
+  visible: visible,
+  layerId: layerId,
+  pointRadiusPx: pointRadiusPx,
+  popup: popup,
+)</code></pre> <span class="mdoc">Register (or replace) the features of one source.
 
 [visible] hides the whole source without removing it — a layer that is
 switched off must not be pickable. [pointRadiusPx] overrides the query's
@@ -599,8 +629,10 @@ it came from.
 MapLibre <code>map.on('click', layerId, handler)</code>); see [GeoPopupBinding]. A
 source without a popup is still pickable — it just won't open a card via
 [GeoPopupController] (the host may drive a SnackBar or selection instead).</span></li>
-<li><code>void removeSource(String sourceId) =&gt; _sources.remove(sourceId)</code> <span class="mdoc">Drop a source. Its features are no longer pickable.</span></li>
-<li><code>void clear() =&gt; _sources.clear()</code> <span class="mdoc">Drop every source.</span></li>
+<li><code>void removeSource(String sourceId)</code> <span class="mdoc">Drop a source. Its features are no longer pickable and its feature state
+is discarded (MapLibre <code>style.ts:1130</code> deletes <code>_updatedSources[id]</code>).
+A missing id is a silent no-op, matching the pre-existing behaviour.</span></li>
+<li><code>void clear()</code> <span class="mdoc">Drop every source and all feature state.</span></li>
 <li><code>bool containsSource(String sourceId) =&gt; _sources.containsKey(sourceId)</code></li>
 <li><code>GeoPopupBinding? popupOf(String sourceId) =&gt; _sources[sourceId]?.popup</code> <span class="mdoc">The popup binding registered for [sourceId], or <code>null</code> if that source has
 no popup card (e.g. it only drives a SnackBar or a selection state).</span></li>
@@ -620,11 +652,194 @@ dispatched per feature by its geometry type — see
 
 [sourceIds] and [geometries] narrow the query; [limit] truncates the
 result after sorting.</span></li>
+<li><pre class="msig"><code>void setData(
+  String sourceId,
+  List&lt;GeoJsonFeature&gt; features, {
+  bool visible = true,
+  String? layerId,
+  double? pointRadiusPx,
+  GeoPopupBinding? popup,
+}) =&gt;
+  setSource(
+  sourceId,
+  features,
+  visible: visible,
+  layerId: layerId,
+  pointRadiusPx: pointRadiusPx,
+  popup: popup,
+)</code></pre> <span class="mdoc">Replace one source's data — geo_map's <code>source.setData(data)</code>.
+
+Unlike MapLibre this is synchronous and also <strong>creates</strong> the source when
+the id is unknown (there is no separate <code>addSource</code> for data here;
+<code>GeoStyleController.addSource</code> registers a <em>style source definition</em>).
+With no worker in between, the last call wins by construction, which is
+the same guarantee MapLibre gets from <code>UpdateQueue.replace</code> +
+<code>_onWorkerUpdateResult</code>'s <code>replaced</code> check.</span></li>
+<li><pre class="msig"><code>List&lt;GeoJsonFeature&gt; getData(String sourceId) =&gt;
+  _sources[sourceId]?.features ?? const &lt;GeoJsonFeature&gt;[]</code></pre> <span class="mdoc">Read a source's current data (MapLibre <code>getData</code>).
+
+Synchronous because geo_map has no URL-backed source to await. Returns an
+empty, immutable list for an unknown id — MapLibre's <code>getSource</code> returns
+<code>undefined</code>, but an empty list is safer in Dart and keeps callers free of
+null checks.</span></li>
+<li><pre class="msig"><code>GeoSourceHandle? getSource(String sourceId) =&gt;
+  containsSource(sourceId) ? GeoSourceHandle._(this, sourceId) : null</code></pre> <span class="mdoc">Get a handle by id, or <code>null</code> when the source does not exist.
+
+Mirrors <code>map.getSource(id) -&amp;gt; Source | undefined</code>. Use [source] instead
+when you want a get-or-create handle.</span></li>
+<li><code>GeoSourceHandle source(String sourceId) =&gt; GeoSourceHandle._(this, sourceId)</code> <span class="mdoc">Get-or-create handle, so a host can write
+<code>registry.source('point').setData(points)</code> without a separate
+registration step. The source is created on the first <code>setData</code>.</span></li>
+<li><code>bool updateData(String sourceId, GeoSourceDiff diff)</code> <span class="mdoc">Apply an incremental [GeoSourceDiff] (MapLibre <code>updateData</code>).
+
+Returns <code>false</code> without notifying when the source is unknown, the diff is
+empty, the data is not updateable (a feature has no id, or ids are
+duplicated — <code>toUpdateable</code> in <code>geojson_source_diff.ts</code>), or nothing
+actually changed. Hosts can fall back to [setData] on <code>false</code>.</span></li>
+<li><pre class="msig"><code>void setFeatureState({
+  required String sourceId,
+  required String featureId,
+  required Map&lt;String, Object?&gt; state,
+})</code></pre> <span class="mdoc">Merge [state] into one feature's runtime state.
+
+Mirrors MapLibre's boundary handling: an unknown source, a missing
+feature id, or a forbidden state key is a <strong>silent no-op</strong> (MapLibre
+fires an error event and returns rather than throwing). Unlike MapLibre
+there is no <code>sourceLayer</code> concept here — geo_map's GeoJSON sources are
+single-layer, so that check does not apply.</span></li>
+<li><pre class="msig"><code>Map&lt;String, Object?&gt; getFeatureState({
+  required String sourceId,
+  required String featureId,
+}) =&gt;
+  _featureStates[sourceId]?[featureId] ?? const &lt;String, Object?&gt;</code></pre> <span class="mdoc">Read one feature's state. Empty when unset or the source is unknown.</span></li>
+<li><pre class="msig"><code>void removeFeatureState({
+  required String sourceId,
+  String? featureId,
+  String? key,
+})</code></pre> <span class="mdoc">Remove state.
+
+<em> no [featureId] → clear the whole source's state;
+</em> with [key] → remove just that key (a feature id is mandatory, matching
+MapLibre <code>style.ts:1513-1516</code>);
+* otherwise → drop the feature's state entirely.</span></li>
 </ul>
 <h6>取值</h6>
 <ul>
+<li><code>int get revision =&gt; _revision</code> <span class="mdoc">Monotonic; increments only when data, visibility or feature state
+actually changed. Renderers compare it instead of deep-scanning.</span></li>
+<li><code>Map&lt;String, List&lt;GeoJsonFeature&gt;&gt; get sourcesView =&gt; _sourcesView</code> <span class="mdoc">All sources keyed by id, as an unmodifiable, identity-stable Map.
+
+This is what a registry-backed <code>StyleVectorLayer</code> draws. Prefer
+<code>registry:</code> over passing this Map yourself so state changes repaint too.</span></li>
 <li><code>Iterable&lt;String&gt; get sourceIds =&gt; _sources.keys</code> <span class="mdoc">The registered source ids, in registration order.</span></li>
 <li><code>int get length =&gt; _sources.length</code></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="gm-GeoJsonLayer">
+<h4 class="sym"><span class="nm">GeoJsonLayer</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class GeoJsonLayer extends StatefulWidget</code></pre>
+<p>一份 GeoJSON 数据 + 一套样式，按 [preset] 选渲染策略。</p>
+<p>``<code>dart GeoJsonLayer( features: sigmetFeatures, controller: styleController, preset: GeoJsonRenderPreset.fastLoad, // 要素多时 ) </code>``</p>
+<p>切 [preset] / 换 <code>features</code> 会自动重建索引（旧索引立即释放）；索引构建在 worker isolate 上，不阻塞首帧。</p>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><pre class="msig"><code>const GeoJsonLayer({
+  super.key,
+  required this.features,
+  this.style,
+  this.controller,
+  this.preset = GeoJsonRenderPreset.visualFidelity,
+  this.tileOptions,
+  this.sourceLayer = 'geojson',
+  this.maxCachedTiles = 256,
+  this.opacity = 1.0,
+  this.sprite,
+  this.imageSources,
+  this.placeholder,
+  this.onDiagnostics,
+  this.onSourceReady,
+  this.regionNotifier,
+  this.regionPolicy = RegionPolicy.standard,
+}) : assert(style != null || controller != null,
+  'provide either style or controller')</code></pre></li>
+</ul>
+<h6>方法</h6>
+<ul>
+<li><code>State&lt;GeoJsonLayer&gt; createState() =&gt; _GeoJsonLayerState()</code></li>
+</ul>
+<h6>字段</h6>
+<ul>
+<li><code>final List&lt;GeoJsonFeature&gt; features</code> <span class="mdoc">数据。同一份实例会被复用；换新列表才会重建索引。</span></li>
+<li><code>final StyleSpec? style</code> <span class="mdoc">静态样式；给了 [controller] 时忽略。</span></li>
+<li><code>final GeoStyleController? controller</code> <span class="mdoc">运行时样式中枢。</span></li>
+<li><code>final GeoJsonRenderPreset preset</code></li>
+<li><code>final GeoJsonVtOptions? tileOptions</code> <span class="mdoc">瓦片切片参数。只在 [GeoJsonRenderPreset.fastLoad] 下生效。
+
+默认值即「安全档」：<code>indexMaxZoom=3</code>（平移期下钻最差 20~50µs）、
+<code>fillBuffer=4</code>（面缓冲压到亚像素）。要更顺的平移可设 <code>indexMaxZoom: 4</code>，
+代价是建索引多约 40ms。</span></li>
+<li><code>final String sourceLayer</code> <span class="mdoc">整份数据在 MVT 里对应的图层名，要等于样式里的 <code>source-layer</code>。</span></li>
+<li><code>final int maxCachedTiles</code> <span class="mdoc">瓦片解码缓存上限（透传给 [MvtVectorLayer]）。</span></li>
+<li><code>final double opacity</code></li>
+<li><code>final SpriteAtlas? sprite</code></li>
+<li><code>final Map&lt;String, ImageSource&gt;? imageSources</code></li>
+<li><code>final Widget? placeholder</code> <span class="mdoc">索引构建期间显示的内容（默认什么都不画）。</span></li>
+<li><code>final ValueChanged&lt;MvtDiagnostics&gt;? onDiagnostics</code> <span class="mdoc">瓦片路径的逐帧诊断回调。</span></li>
+<li><code>final ValueChanged&lt;GeoJsonTileSource&gt;? onSourceReady</code> <span class="mdoc">索引就绪：可以拿 <code>source.index</code> 读要素数/顶点数/节点数，或统计耗时。</span></li>
+<li><code>final ValueNotifier&lt;RegionSnapshot&gt;? regionNotifier</code> <span class="mdoc">Optional region filter forwarded to the active renderer
+(<code>StyleVectorLayer</code> or <code>MvtVectorLayer</code>).</span></li>
+<li><code>final RegionPolicy regionPolicy</code> <span class="mdoc">Per-layer region semantics forwarded with [regionNotifier].</span></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="gm-GeoJsonTileSource">
+<h4 class="sym"><span class="nm">GeoJsonTileSource</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class GeoJsonTileSource implements GeoTileSource</code></pre>
+<p>一份 GeoJSON 数据集的瓦片源。</p>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><pre class="msig"><code>GeoJsonTileSource.withIndex(
+  this.index, {
+  this.layerName = 'geojson',
+  this.attribution = 'GeoJSON',
+  this.maxCachedEncodes = 256,
+})</code></pre></li>
+</ul>
+<h6>方法</h6>
+<ul>
+<li><pre class="msig"><code>static Future&lt;GeoJsonTileSource&gt; build(
+  List&lt;GeoJsonFeature&gt; features, {
+  GeoJsonVtOptions options = const GeoJsonVtOptions(),
+  String layerName = 'geojson',
+  String attribution = 'GeoJSON',
+  int maxCachedEncodes = 256,
+}) async</code></pre> <span class="mdoc">建索引（可能耗时）后构造。放进 <code>Isolate.run</code>，因此大文件也不卡首帧。</span></li>
+<li><code>Future&lt;TileFetchResult&gt; fetch(int z, int x, int y) async</code></li>
+<li><code>void dispose()</code></li>
+<li><pre class="msig"><code>String toString() =&gt; 'GeoJsonTileSource(${index.sourceFeatureCount} features, '
+  '${index.sourceVertexCount} vertices, node ${index.nodeCount})'</code></pre></li>
+</ul>
+<h6>取值</h6>
+<ul>
+<li><code>int get minZoom =&gt; 0</code></li>
+<li><code>int get maxZoom =&gt; index.options.maxZoom</code></li>
+<li><code>TileSchemeKind get scheme =&gt; TileSchemeKind.webMercator</code></li>
+<li><code>TileRowOrder get rowOrder =&gt; TileRowOrder.xyzTopDown</code></li>
+<li><code>int get maxConcurrentRequests =&gt; GeoEngineTuning.maxParallelRequests</code></li>
+</ul>
+<h6>字段</h6>
+<ul>
+<li><code>final GeoJsonVtIndex index</code> <span class="mdoc">切片索引。样式里的 <code>source-layer</code> 必须是 [layerName]。</span></li>
+<li><code>final String layerName</code> <span class="mdoc">整份数据只产出一个 MVT 图层，要素靠属性 + <code>filter</code> 区分。</span></li>
+<li><code>final String attribution</code></li>
+<li><code>final int maxCachedEncodes</code> <span class="mdoc">编码结果缓存上限：同一块瓦片被 <code>MvtTileStore</code> 淘汰后重新请求时不必再编码。</span></li>
+<li><code>int encodedTileCount = 0</code> <span class="mdoc">编码次数 / 最近一次编码耗时（诊断用）。</span></li>
+<li><code>int encodeMicros = 0</code></li>
 </ul>
 </div>
 </section>
@@ -717,9 +932,32 @@ result after sorting.</span></li>
 <ul>
 <li><code>void applyConstraints({required double minZoom, required double maxZoom})</code> <span class="mdoc">外部宿主同步缩放约束（防 options 与 controller 脱节）。</span></li>
 <li><code>void setMode(bool globe)</code> <span class="mdoc">2D/3D 切换：替换投影 delegate 并重建 vendored camera（center/zoom 连续）。</span></li>
-<li><code>void move(LatLng center, double zoom)</code> <span class="mdoc">Move the camera; syncs the projection delegate and notifies listeners.</span></li>
+<li><code>void Function() on(MapEventType type, MapEventHandler handler)</code> <span class="mdoc">订阅事件，返回<strong>取消订阅闭包</strong>（比 MapLibre <code>off(type, handler)</code> 更不易错：
+闭包自己记住 handler，不用宿主另存一份）。
+
+同一 handler 重复订阅同一 type 只生效一次（Set 去重）。</span></li>
+<li><code>void Function() once(MapEventType type, MapEventHandler handler)</code> <span class="mdoc">只触发一次的订阅，返回取消订阅闭包。</span></li>
+<li><code>void beginInteraction()</code> <span class="mdoc">手势层在事务开始时调用（onScaleStart / 双击 / 滚轮前）。
+
+只标记「进入手势」，<strong>不发事件</strong>——<code>moveStart</code>/<code>zoomStart</code> 都是懒触发：
+等 <code>move()</code> 真的改了中心/缩放才发。这样纯点击（Flutter 也会调 onScaleStart）
+不会产生一对空的 start/end。可嵌套（fling 延续手势），只在 0→1 时重置标志。</span></li>
+<li><code>void endInteraction()</code> <span class="mdoc">手势层在事务结束时调用（onScaleEnd / fling 停止 / 滚轮后）。
+
+只在 1→0 时收尾：期间发过哪个 start 才补对应的 end，没发过就静默。</span></li>
+<li><code>void emitClick({required Offset point, required LatLng lngLat})</code> <span class="mdoc">手势层在点击命中时调用，派发 <code>click</code> 事件。</span></li>
+<li><code>void move(LatLng center, double zoom)</code> <span class="mdoc">Move the camera; syncs the projection delegate and notifies listeners.
+
+同时按前后值 diff 派发语义化事件：中心变→<code>move</code>，缩放变→<code>zoom</code>
+（手势中首次缩放先补 <code>zoomStart</code>）。程序调用与手势走同一条路径，
+所以两种来源都能被监听到。</span></li>
 <li><pre class="msig"><code>void panBy(Offset pixelDelta) =&gt;
   move(delegate.panBy(pixelDelta), _zoom)</code></pre> <span class="mdoc">Content follows the finger: delegate handles the 1/cos(lat) compensation.</span></li>
+<li><code>void startAutoRotate({double? speed})</code> <span class="mdoc">开启自动旋转（可顺带改速度）。平面模式下无效。</span></li>
+<li><code>void stopAutoRotate()</code></li>
+<li><code>void setAutoRotateSpeed(double degreesPerSecond)</code> <span class="mdoc">调速（度/秒，负值反向）。0 等于停住但仍是"开启"状态。</span></li>
+<li><code>void noteUserInteraction()</code> <span class="mdoc">手势层在用户按下/缩放时调用：暂停一会再自动恢复。</span></li>
+<li><code>bool advanceAutoRotate(double dtSeconds)</code> <span class="mdoc">推进 [dtSeconds] 的旋转，返回是否真的转了（由 <code>GeoMap</code> 的 Ticker 驱动）。</span></li>
 <li><code>void zoomBy(double factor, Offset anchor)</code> <span class="mdoc">Pinch: multiply zoom by [factor], keeping [anchor] (screen px) fixed.</span></li>
 <li><code>void zoomAround(Offset focal, double newZoom)</code> <span class="mdoc">Lab-verified anchor zoom (<code>_zoomAround</code> + <code>_anchorCenter</code>): first-order
 correction for the radius change, then <code>panCenter</code> with the view direction.</span></li>
@@ -733,12 +971,21 @@ correction for the radius change, then <code>panCenter</code> with the view dire
 <li><code>LatLng get center =&gt; _center</code></li>
 <li><code>double get zoom =&gt; _zoom</code></li>
 <li><code>Size get viewport =&gt; Size(_camera.size.x, _camera.size.y)</code></li>
+<li><code>bool get isInGesture =&gt; _interactionDepth &gt; 0</code> <span class="mdoc">是否正处于真实用户手势中（含 fling 惯性）。
+
+与「相机发生了变化」是两件事：启动时的 <code>setViewport</code>、程序化 <code>moveTo</code>
+也会触发相机通知，但用户并没有在拖图。瓦片层的交互期降级（overzoom）
+必须用这个判据，否则冷启动首帧会被误判为交互态、只请求粗层级瓦片。</span></li>
+<li><code>bool get isAutoRotating =&gt; _autoRotate</code></li>
+<li><code>double get autoRotateSpeed =&gt; _autoRotateSpeed</code></li>
 </ul>
 <h6>字段</h6>
 <ul>
 <li><code>MapProjectionDelegate delegate</code></li>
 <li><code>double minZoom</code></li>
 <li><code>double maxZoom</code></li>
+<li><code>static const double maxAutoRotateSpeed = 120</code> <span class="mdoc">自动旋转速度上限（度/秒）。120 ≈ 3 秒一圈，再快就只是闪屏了。</span></li>
+<li><code>Duration autoRotateResumeDelay = const Duration(milliseconds: 1200)</code> <span class="mdoc">用户交互后暂停多久自动恢复。拖动时不该跟手指抢。</span></li>
 </ul>
 </div>
 </section>
@@ -756,6 +1003,13 @@ correction for the radius change, then <code>panCenter</code> with the view dire
   this.maxZoom = 8,
   this.useGlobe = true,
   this.background = const Color(0xFF000000),
+  this.showFps = false,
+  this.showPerfReport = false,
+  this.fpsAlignment = Alignment.bottomLeft,
+  this.fpsPadding = const EdgeInsets.only(left: 110, bottom: 16),
+  this.autoRotate = false,
+  this.autoRotateSpeed = 6,
+  this.interactionOverzoomBias = 1,
 })</code></pre></li>
 </ul>
 <h6>字段</h6>
@@ -767,12 +1021,41 @@ correction for the radius change, then <code>panCenter</code> with the view dire
 <li><code>final bool useGlobe</code> <span class="mdoc">true = 正交球面（3D）；false = Web Mercator 平面（2D）。
 切换时 center/zoom 连续（经 delegate 的 anchorCenter 各自实现）。</span></li>
 <li><code>final Color background</code></li>
+<li><code>final bool autoRotate</code> <span class="mdoc">初始化后是否自动旋转（<strong>仅球体模式</strong>；平面模式会忽略）。
+
+运行时用 <code>GeoMapController.startAutoRotate()</code> / <code>stopAutoRotate()</code> /
+<code>setAutoRotateSpeed()</code> 控制，这里只是初始值。</span></li>
+<li><code>final double autoRotateSpeed</code> <span class="mdoc">自动旋转速度（度/秒，正值向东）。6 ≈ 一分钟一圈。</span></li>
+<li><code>final bool showFps</code> <span class="mdoc">是否在地图组件内显示实时帧率叠加层（调试 / 性能分析用）。
+
+默认 false：叠加层不挂载，零开销。开启后由 [FpsOverlay] 用 Ticker 持续
+心跳测帧，关闭时（或被移除时）Ticker 停止，不再产生额外帧。</span></li>
+<li><code>final AlignmentGeometry fpsAlignment</code> <span class="mdoc">FPS 叠加层在地图内的对齐位置（仅在 [showFps] 为 true 时生效）。
+
+默认左下角：与 app 的缩放条/归属条错开。若宿主在底部铺了自己的面板
+（如示例的配置面板），务必改成 [Alignment.topRight] 之类，否则读数会被
+面板挡住，看起来像「开了但没显示」。</span></li>
+<li><code>final EdgeInsetsGeometry fpsPadding</code> <span class="mdoc">FPS 叠加层距对齐边的内边距（配合 [fpsAlignment] 避开其它悬浮 UI）。</span></li>
+<li><code>final bool showPerfReport</code> <span class="mdoc">是否显示<strong>性能报表</strong>（比 [showFps] 详细：单帧 build/raster、MVT 绘制、
+瓦片 fetch/decode 耗时、jank 计数、瓦片就绪度）。
+
+与 [showFps] 互斥——报表本身已含 FPS，两个都开只会叠两张表、并跑两个
+Ticker。位置复用 [fpsAlignment] / [fpsPadding]。</span></li>
+<li><code>final int interactionOverzoomBias</code> <span class="mdoc">相机交互期（拖动 / 缩放）数据瓦片下压级数，类似 MapLibre <code>overscaledZ</code>。
+
+- <code>0</code>：关闭，始终用当前 zoom 的瓦片（最清晰，最卡）
+- <code>1</code>：粗一级，瓦片数约 1/4（库默认，保守）
+- <code>2</code>：粗两级，瓦片数约 1/16（App 默认；OHOS 实测 pan/zoom
+fps 31→66、jank 75%→32%、mesh 13.6ms→3.4ms）
+- <code>3</code>：更省，但拖动时更糊
+
+只影响交互过程；停下 120ms 后自动恢复完整细节。</span></li>
 </ul>
 </div>
 </section>
 <section class="symbol" id="gm-GeoMapPopup">
 <h4 class="sym"><span class="nm">GeoMapPopup</span><span class="badge">类</span></h4>
-<pre class="sig"><code>class GeoMapPopup extends StatelessWidget</code></pre>
+<pre class="sig"><code>class GeoMapPopup extends StatefulWidget</code></pre>
 <p>把 [GeoMapPopupController] 的显隐状态接到 [GeoAnchoredPopup] 上。</p>
 <p>自监听 [popup]：调用 <code>popup.show/hide</code> 即自动重绘，宿主无需在父级 <code>watch</code>。业务内容通过 [builder]（入参含锚点）注入——这就是留给宿主的“接口”：在此返回自己的卡片（含关闭按钮，关闭按钮调用 [GeoMapPopupController.hide]）。</p>
 <div class="members">
@@ -792,7 +1075,7 @@ correction for the radius change, then <code>panCenter</code> with the view dire
 <h6>方法</h6>
 <ul>
 <li><code>final Widget Function(BuildContext context, LatLng anchor) builder</code> <span class="mdoc">业务内容构造器：给定锚点，返回卡片。</span></li>
-<li><code>Widget build(BuildContext context)</code></li>
+<li><code>State&lt;GeoMapPopup&gt; createState() =&gt; _GeoMapPopupState()</code></li>
 </ul>
 <h6>字段</h6>
 <ul>
@@ -1009,10 +1292,52 @@ Returns the query result so the host can reuse it for its own reactions
 而不是让 <code>notifyListeners()</code> 抛 assert 打断整条手势链路。</span></li>
 <li><code>Size get activeCardSize =&gt; _active?.binding.cardSize ?? const Size(280, 240)</code> <span class="mdoc">The open card's maximum size, for keepOut clamping.</span></li>
 <li><code>PopupAnchor get activeAnchor =&gt; _active?.binding.anchor ?? PopupAnchor.bottom</code> <span class="mdoc">The open card's anchor side (nine-grid).</span></li>
+<li><code>GeoQueryHit? get activeHit =&gt; _active?.hit</code> <span class="mdoc">The hit that opened the current popup, or <code>null</code> when nothing is open.
+
+Hosts use it for business reactions tied to the winning hit (e.g. "the
+selected typhoon track point must follow the tapped one").</span></li>
+<li><code>String? get activeSourceId =&gt; _active?.sourceId</code> <span class="mdoc">The source id of the current popup, or <code>null</code> when nothing is open.</span></li>
 </ul>
 <h6>字段</h6>
 <ul>
 <li><code>final GeoMapPopupController geoPopup</code></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="gm-GeoSourceHandle">
+<h4 class="sym"><span class="nm">GeoSourceHandle</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class GeoSourceHandle</code></pre>
+<p>A per-source view over a [GeoFeatureRegistry].</p>
+<p>Lets hosts write <code>registry.getSource('point')?.setData(points)</code> in the same shape as <code>map.getSource('point').setData(...)</code> without exposing the whole registry's surface.</p>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><code>GeoSourceHandle._(this._registry, this.sourceId)</code></li>
+</ul>
+<h6>方法</h6>
+<ul>
+<li><code>List&lt;GeoJsonFeature&gt; getData() =&gt; _registry.getData(sourceId)</code></li>
+<li><pre class="msig"><code>void setData(List&lt;GeoJsonFeature&gt; features) =&gt;
+  _registry.setData(sourceId, features)</code></pre></li>
+<li><pre class="msig"><code>bool updateData(GeoSourceDiff diff) =&gt;
+  _registry.updateData(sourceId, diff)</code></pre></li>
+<li><pre class="msig"><code>Map&lt;String, Object?&gt; getFeatureState(String featureId) =&gt;
+  _registry.getFeatureState(sourceId: sourceId, featureId: featureId)</code></pre></li>
+<li><pre class="msig"><code>void setFeatureState(String featureId, Map&lt;String, Object?&gt; state) =&gt;
+  _registry.setFeatureState(
+  sourceId: sourceId, featureId: featureId, state: state)</code></pre></li>
+<li><pre class="msig"><code>void removeFeatureState({String? featureId, String? key}) =&gt;
+  _registry.removeFeatureState(
+  sourceId: sourceId, featureId: featureId, key: key)</code></pre></li>
+</ul>
+<h6>取值</h6>
+<ul>
+<li><code>bool get isEmpty =&gt; getData().isEmpty</code></li>
+</ul>
+<h6>字段</h6>
+<ul>
+<li><code>final String sourceId</code></li>
 </ul>
 </div>
 </section>
@@ -1032,6 +1357,20 @@ Returns the query result so the host can reuse it for its own reactions
 <li><pre class="msig"><code>void addSource(String id, Map&lt;String, Object?&gt; source) =&gt;
   _set(_document.addSource(id, source))</code></pre></li>
 <li><code>void removeSource(String id) =&gt; _set(_document.removeSource(id))</code></li>
+<li><code>Map&lt;String, Object?&gt;? getSource(String id) =&gt; _document.sources[id]</code> <span class="mdoc">Look up a style source definition by id (MapLibre <code>map.getSource</code>,
+<code>style.ts:1158-1160</code>). Returns <code>null</code> for an unknown id instead of
+throwing.
+
+Note this returns the <strong>definition</strong> (<code>{'type': ...}</code>), not feature data.
+Runtime feature data lives in <code>GeoFeatureRegistry</code>; see <code>getData</code>.</span></li>
+<li><code>void addImageSource(String id, ImageSource source)</code></li>
+<li><code>void removeImageSource(String id)</code></li>
+<li><code>void updateImageSource(String id, ImageSource source)</code> <span class="mdoc">Update (or register) the image behind an existing raster layer.
+
+Used when a time-animated layer swaps its frame: the layer id stays the
+same, only the decoded [ui.Image] changes. Like [addImageSource], this
+rebuilds the renderers but does <strong>not</strong> bump [revision], because the
+document itself did not change.</span></li>
 <li><pre class="msig"><code>void addLayer(StyleLayer layer, {String? before}) =&gt;
   _set(_document.addLayer(layer, before: before))</code></pre></li>
 <li><code>void removeLayer(String id) =&gt; _set(_document.removeLayer(id))</code></li>
@@ -1052,6 +1391,16 @@ Returns the query result so the host can reuse it for its own reactions
 <ul>
 <li><code>StyleDocument get document =&gt; _document</code></li>
 <li><code>int get revision =&gt; _revision</code> <span class="mdoc">Monotonic revision; changes only when the document actually changed.</span></li>
+<li><code>StyleSpec get spec</code> <span class="mdoc">The current spec, cached by [revision].
+
+The renderers compare <code>StyleSpec</code> by identity in <code>shouldRepaint</code>. Calling
+<code>document.toSpec()</code> on every build produced a fresh object and forced a
+repaint even when nothing changed. The cache is invalidated only when a
+mutation bumps [revision], so an unchanged style keeps one identity and a
+changed style produces exactly one new one.</span></li>
+<li><code>Map&lt;String, ImageSource&gt; get imageSources =&gt; _imageSources</code> <span class="mdoc">The images behind <code>raster</code> layers, keyed by the source id in the style
+document. Registering or removing one rebuilds the renderers but does
+<strong>not</strong> bump [revision], because the document itself did not change.</span></li>
 </ul>
 </div>
 </section>
@@ -1109,6 +1458,8 @@ Returns the query result so the host can reuse it for its own reactions
   required this.bounds,
   this.opacity = 0.85,
   this.subdivisions = 24,
+  this.mercatorSampling = false,
+  this.regionNotifier,
 })</code></pre></li>
 </ul>
 <h6>方法</h6>
@@ -1121,6 +1472,8 @@ Returns the query result so the host can reuse it for its own reactions
 <li><code>final LatLngBounds bounds</code></li>
 <li><code>final double opacity</code></li>
 <li><code>final int subdivisions</code></li>
+<li><code>final bool mercatorSampling</code></li>
+<li><code>final ValueNotifier&lt;RegionSnapshot&gt;? regionNotifier</code> <span class="mdoc">Optional region notifier; the painter subscribes through <code>repaint</code>.</span></li>
 </ul>
 </div>
 </section>
@@ -1506,16 +1859,29 @@ Instead of using latitude or longitude of the corner, use [south] or
 <h5>成员</h5>
 <h6>构造</h6>
 <ul>
-<li><code>MbtilesTileSource._(this.id, this._db, this.minZoom, this.maxZoom)</code></li>
+<li><code>MbtilesTileSource._(this.id, this._store, this.minZoom, this.maxZoom)</code></li>
 </ul>
 <h6>方法</h6>
 <ul>
 <li><pre class="msig"><code>static Future&lt;MbtilesTileSource&gt; open({
   required String id,
   required String assetPath,
-}) async</code></pre> <span class="mdoc">Open (and lazily copy) an MBTiles asset.</span></li>
+}) async</code></pre> <span class="mdoc">Open (and lazily copy) an MBTiles asset.
+
+Signature is unchanged. Throws [StateError] when the asset is missing or
+the cached copy cannot be repaired — the caller (<code>FutureProvider</code> in the
+app) surfaces this as a visible basemap error instead of a silent blank.</span></li>
+<li><pre class="msig"><code>static Future&lt;MbtilesTileSource&gt; openFile({
+  required String id,
+  required String path,
+}) async</code></pre> <span class="mdoc">Open an already-on-disk MBTiles file (e.g. one downloaded from the
+network), without copying any asset.
+
+Throws [StateError] when the file is missing or is not a valid MBTiles
+(no <code>tiles</code> table/view). The caller owns the returned source and must
+call [dispose] when done.</span></li>
 <li><code>Future&lt;TileFetchResult&gt; fetch(int z, int x, int y) async</code></li>
-<li><code>void dispose() =&gt; _db.dispose()</code></li>
+<li><code>void dispose() =&gt; _store.dispose()</code></li>
 </ul>
 <h6>取值</h6>
 <ul>
@@ -1581,6 +1947,64 @@ Instead of using latitude or longitude of the corner, use [south] or
 </ul>
 </div>
 </section>
+<section class="symbol" id="gm-MvtFeatureHit">
+<h4 class="sym"><span class="nm">MvtFeatureHit</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class MvtFeatureHit</code></pre>
+<p>一个被查询命中的点要素（对标 MapLibre <code>querySourceFeatures</code> 的单条返回）。</p>
+<p>位置是瓦片坐标反投影出的 [LatLng]（tile→latlng 与渲染走同一套公式， 不会出现"图标画在 A 处、查询命中在 B 处"的偏差）。[properties] 是原始 MVT 属性（键值未做类型转换前的 <code>Object?</code>），业务侧按自己的字段名取用。</p>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><code>const MvtFeatureHit({required this.position, required this.properties})</code></li>
+</ul>
+<h6>方法</h6>
+<ul>
+<li><code>String? string(String key)</code> <span class="mdoc">按名取字符串属性（非字符串值返回 <code>null</code>，业务侧不必自己判型）。</span></li>
+<li><code>num? number(String key)</code> <span class="mdoc">按名取数值属性（非数值值返回 <code>null</code>）。</span></li>
+</ul>
+<h6>字段</h6>
+<ul>
+<li><code>final LatLng position</code> <span class="mdoc">要素的地理位置（点要素为唯一坐标）。</span></li>
+<li><code>final Map&lt;String, Object?&gt; properties</code> <span class="mdoc">原始属性表（MVT 语义：string/number/boolean，缺省即无此键）。</span></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="gm-MvtPaintMetrics">
+<h4 class="sym"><span class="nm">MvtPaintMetrics</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class MvtPaintMetrics</code></pre>
+<p>Per-frame paint timing for the vector layer, surfaced through the HUD.</p>
+<p>Used to quantify the drag/pan optimisation: with retained geometry the per-frame <code>paint</code> cost should collapse, and <code>avgPaintMs</code> drops accordingly. Replaced the old full rebuild path when <code>enableRetainedGeometry</code> is off, so the same HUD number can A/B the two implementations on-device.</p>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><code>MvtPaintMetrics._()</code></li>
+</ul>
+<h6>方法</h6>
+<ul>
+<li><code>static void beginFrame()</code></li>
+<li><code>static void endFrame()</code></li>
+<li><code>static void recordRetainedHit() =&gt; retainedHits++</code> <span class="mdoc">Call when a tile's cached <code>Picture</code> is reused this frame.</span></li>
+<li><code>static void recordRetainedMiss() =&gt; retainedMisses++</code> <span class="mdoc">Call when a tile falls back to the old per-vertex path this frame.</span></li>
+<li><code>static void reset()</code></li>
+</ul>
+<h6>取值</h6>
+<ul>
+<li><pre class="msig"><code>static double get avgPaintMs =&gt; _history.isEmpty
+  ? 0
+  : _history.fold(0, (a, b) =&gt; a + b) / _history.length</code></pre></li>
+</ul>
+<h6>字段</h6>
+<ul>
+<li><code>static int lastPaintMs = 0</code></li>
+<li><code>static int maxPaintMs = 0</code></li>
+<li><code>static int frames = 0</code></li>
+<li><code>static int retainedHits = 0</code></li>
+<li><code>static int retainedMisses = 0</code></li>
+</ul>
+</div>
+</section>
 <section class="symbol" id="gm-MvtVectorLayer">
 <h4 class="sym"><span class="nm">MvtVectorLayer</span><span class="badge">类</span></h4>
 <pre class="sig"><code>class MvtVectorLayer extends StatefulWidget</code></pre>
@@ -1596,10 +2020,15 @@ Instead of using latitude or longitude of the corner, use [south] or
   this.style,
   this.controller,
   this.opacity = 1.0,
-  this.maxCachedTiles = 160,
+  this.maxCachedTiles = 256,
   this.renderWorldCopies = true,
   this.sprite,
+  this.imageSources,
   this.onDiagnostics,
+  this.onFeaturesChanged,
+  this.sourceLayer,
+  this.regionNotifier,
+  this.regionPolicy = RegionPolicy.standard,
 }) : assert(style != null || controller != null,
   'provide either style or controller')</code></pre></li>
 </ul>
@@ -1613,13 +2042,222 @@ Instead of using latitude or longitude of the corner, use [south] or
 <li><code>final StyleSpec? style</code> <span class="mdoc">A static style. Ignored when [controller] is provided.</span></li>
 <li><code>final GeoStyleController? controller</code> <span class="mdoc">A runtime style controller (M1.4); the layer rebuilds on notify.</span></li>
 <li><code>final double opacity</code></li>
-<li><code>final int maxCachedTiles</code></li>
+<li><code>final int maxCachedTiles</code> <span class="mdoc">解码缓存上限。
+
+高缩放一屏就有 60~90 块，加上平移历史，160 太小——设备实测恒满
+（<code>cache 160/160</code>）且累计淘汰 818 次，其中 20 次淘汰的是<strong>仍在屏幕上</strong>的
+瓦片，导致反复重取 + 重解（<code>decode ×1138</code>）。每块解码后约 30~60KB，
+256 大约是 12MB，手机上可接受。</span></li>
 <li><code>final bool renderWorldCopies</code> <span class="mdoc">Draw the world once per visible copy when panning past ±180°.
 
 Defaults to <code>true</code> (MapLibre's <code>renderWorldCopies</code>). Set <code>false</code> for a
 fixed single-world view: off-screen data is clipped instead of repeated.</span></li>
+<li><code>final Map&lt;String, ImageSource&gt;? imageSources</code> <span class="mdoc">Runtime images behind <code>raster</code> layers (A2). When a controller is used its
+registry wins; this field also lets a static style supply images directly.</span></li>
 <li><code>final SpriteAtlas? sprite</code> <span class="mdoc">Icons for <code>icon-image</code>; without one the labels are still drawn.</span></li>
 <li><code>final ValueChanged&lt;MvtDiagnostics&gt;? onDiagnostics</code> <span class="mdoc">Called after a frame when the diagnostics change (for a debug HUD).</span></li>
+<li><code>final ValueChanged&lt;List&lt;MvtFeatureHit&gt;&gt;? onFeaturesChanged</code> <span class="mdoc">视口内点要素查询（对标 MapLibre <code>querySourceFeatures</code>）。
+
+每帧解码缓存有变 / 相机平移缩放后，把 [sourceLayer] 的<strong>已解码点要素</strong>
+反投影成 [MvtFeatureHit] 列表（跨瓦片按坐标去重）推给调用方。业务侧
+（如 VOR/NDB 信息卡、des 中点标注）据此自绘 marker，不用弹窗。
+
+只在图层自身 build（相机变 / 瓦片到）时推送，相机静止且无新瓦片时不重复
+推送，与 <code>onDiagnostics</code> 同走 postFrame 语义（不在 build 中改状态）。</span></li>
+<li><code>final String? sourceLayer</code> <span class="mdoc">[onFeaturesChanged] 查询的目标 source-layer 名（MVT 里的 <code>layer.name</code>，
+如 <code>'airwayRoutes'</code>）。未提供 [onFeaturesChanged] 时本字段无意义。</span></li>
+<li><code>final ValueNotifier&lt;RegionSnapshot&gt;? regionNotifier</code> <span class="mdoc">Optional region notifier. Tile selection is restricted to tiles whose
+geographic bounds intersect the region bbox; precise per-feature clipping
+remains a raster/GeoJSON-level capability.</span></li>
+<li><code>final RegionPolicy regionPolicy</code> <span class="mdoc">Per-layer region semantics (see [RegionPolicy]).</span></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="gm-RegionClipCache">
+<h4 class="sym"><span class="nm">RegionClipCache</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class RegionClipCache</code></pre>
+<p>Caches one clip path per <code>region + camera + viewport</code> combination.</p>
+<p>When [pathFor] receives an <code>owner</code> (the per-key <code>ValueNotifier</code>), the cache is shared across every painter bound to that notifier via an [Expando], so ten weather layers referencing the same region project the rings once.</p>
+<div class="members">
+<h5>成员</h5>
+<h6>方法</h6>
+<ul>
+<li><pre class="msig"><code>ui.Path? pathFor(
+  RegionSnapshot? region,
+  MapCamera camera,
+  ui.Size size, {
+  Object? owner,
+})</code></pre></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="gm-RegionController">
+<h4 class="sym"><span class="nm">RegionController</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class RegionController extends ChangeNotifier</code></pre>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><code>RegionController({this.isolateVertexThreshold = 500})</code></li>
+</ul>
+<h6>方法</h6>
+<ul>
+<li><pre class="msig"><code>ValueNotifier&lt;RegionSnapshot&gt; region(String key) =&gt;
+  _regions.putIfAbsent(key, () {
+  final notifier = ValueNotifier&lt;RegionSnapshot&gt;(
+  RegionSnapshot(
+  key: key,
+  revision: 0,
+  enabled: false,
+  bounds: _worldBounds,
+),
+);
+  _regions[key] = notifier;
+  return notifier;
+})</code></pre></li>
+<li><code>RegionSnapshot? snapshot(String key) =&gt; _regions[key]?.value</code></li>
+<li><pre class="msig"><code>void setRegion(
+  String key, {
+  required RegionInput input,
+  bool enabled = true,
+})</code></pre> <span class="mdoc">Publish a region immediately. Identity is stable when nothing changed.</span></li>
+<li><pre class="msig"><code>Future&lt;void&gt; setRegionAsync(
+  String key, {
+  required RegionInput input,
+  bool enabled = true,
+}) async</code></pre> <span class="mdoc">Heavy-input variant. Stale isolate results are discarded by generation.</span></li>
+<li><code>void setEnabled(String key, bool enabled)</code></li>
+<li><code>void bindSource(String sourceId, String regionKey)</code> <span class="mdoc">Bind a feature source to a region key so hit-testing can mirror painting.</span></li>
+<li><code>String? regionKeyForSource(String sourceId) =&gt; _sourceBindings[sourceId]</code></li>
+<li><code>RegionSnapshot? snapshotForSource(String sourceId)</code></li>
+<li><code>void dispose()</code></li>
+</ul>
+<h6>取值</h6>
+<ul>
+<li><code>int get revision =&gt; _revision</code></li>
+<li><code>Iterable&lt;String&gt; get keys =&gt; _regions.keys</code></li>
+</ul>
+<h6>字段</h6>
+<ul>
+<li><code>final int isolateVertexThreshold</code> <span class="mdoc">Above this many ring vertices, [setRegionAsync] normalises in an isolate.</span></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="gm-RegionPolicy">
+<h4 class="sym"><span class="nm">RegionPolicy</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class RegionPolicy</code></pre>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><pre class="msig"><code>const RegionPolicy({
+  this.featureTest = RegionFeatureTest.contains,
+  this.clipGeometry = true,
+  this.filterSymbols = true,
+  this.clipSymbols = false,
+  this.tileRoi = true,
+})</code></pre></li>
+</ul>
+<h6>方法</h6>
+<ul>
+<li><pre class="msig"><code>RegionPolicy copyWith({
+  RegionFeatureTest? featureTest,
+  bool? clipGeometry,
+  bool? filterSymbols,
+  bool? clipSymbols,
+  bool? tileRoi,
+}) =&gt;
+  RegionPolicy(
+  featureTest: featureTest ?? this.featureTest,
+  clipGeometry: clipGeometry ?? this.clipGeometry,
+  filterSymbols: filterSymbols ?? this.filterSymbols,
+  clipSymbols: clipSymbols ?? this.clipSymbols,
+  tileRoi: tileRoi ?? this.tileRoi,
+)</code></pre></li>
+<li><pre class="msig"><code>bool operator ==(Object other) =&gt;
+  other is RegionPolicy &amp;&amp;
+  other.featureTest == featureTest &amp;&amp;
+  other.clipGeometry == clipGeometry &amp;&amp;
+  other.filterSymbols == filterSymbols &amp;&amp;
+  other.clipSymbols == clipSymbols &amp;&amp;
+  other.tileRoi == tileRoi</code></pre></li>
+</ul>
+<h6>取值</h6>
+<ul>
+<li><pre class="msig"><code>int get hashCode =&gt;
+  Object.hash(featureTest, clipGeometry, filterSymbols, clipSymbols, tileRoi)</code></pre></li>
+</ul>
+<h6>字段</h6>
+<ul>
+<li><code>final RegionFeatureTest featureTest</code> <span class="mdoc">Feature-level rejection mode (vector layers / MVT buckets).</span></li>
+<li><code>final bool clipGeometry</code> <span class="mdoc">Clip fill/line/raster output to the projected region path.</span></li>
+<li><code>final bool filterSymbols</code> <span class="mdoc">Filter symbols by their anchor point (exact when featureTest=contains).</span></li>
+<li><code>final bool clipSymbols</code> <span class="mdoc">Pixel-clip symbols too. Off by default to avoid half labels.</span></li>
+<li><code>final bool tileRoi</code> <span class="mdoc">Restrict MVT tile selection to tiles intersecting the region bbox.</span></li>
+<li><code>static const RegionPolicy standard = RegionPolicy()</code> <span class="mdoc">Default: feature containment (points exact) + pixel clip, no symbol clip.</span></li>
+<li><pre class="msig"><code>static const RegionPolicy boundsOnly = RegionPolicy(
+  featureTest: RegionFeatureTest.bounds,
+  clipGeometry: false,
+  filterSymbols: false,
+)</code></pre> <span class="mdoc">Coarse preview: bbox-only filtering, no pixel clip.</span></li>
+<li><pre class="msig"><code>static const RegionPolicy filterOnly = RegionPolicy(
+  featureTest: RegionFeatureTest.contains,
+  clipGeometry: false,
+)</code></pre> <span class="mdoc">Filter features but do not clip crossing geometry.</span></li>
+<li><pre class="msig"><code>static const RegionPolicy clipOnly = RegionPolicy(
+  featureTest: RegionFeatureTest.none,
+  clipGeometry: true,
+  filterSymbols: false,
+)</code></pre> <span class="mdoc">Pure visual mask: keep all features, clip fill/line/raster paint.</span></li>
+<li><code>static const RegionPolicy strict = RegionPolicy(clipSymbols: true)</code> <span class="mdoc">Strict visual: filter + clip everything, including symbols.</span></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="gm-RegionScope">
+<h4 class="sym"><span class="nm">RegionScope</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class RegionScope extends InheritedNotifier&lt;ValueNotifier&lt;RegionSnapshot&gt;&gt;</code></pre>
+<p>Makes a per-key region notifier available to a small subtree.</p>
+<p>Prefer passing the notifier directly to engine layers. Use this scope only for business widgets that need to <em>read</em> region state (legend, switches…).</p>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><pre class="msig"><code>const RegionScope({
+  super.key,
+  required ValueNotifier&lt;RegionSnapshot&gt; notifier,
+  required super.child,
+}) : super(notifier: notifier)</code></pre></li>
+</ul>
+<h6>方法</h6>
+<ul>
+<li><code>static RegionSnapshot? maybeOf(BuildContext context, {bool listen = true})</code></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="gm-RegionSelector">
+<h4 class="sym"><span class="nm">RegionSelector</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class RegionSelector&lt;T&gt; extends StatefulWidget</code></pre>
+<p>Rebuilds only when [selector] produces a different value.</p>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><pre class="msig"><code>const RegionSelector({
+  super.key,
+  required this.notifier,
+  required this.selector,
+  required this.builder,
+})</code></pre></li>
+</ul>
+<h6>方法</h6>
+<ul>
+<li><code>final T Function(RegionSnapshot snapshot) selector</code></li>
+<li><code>final Widget Function(BuildContext context, T value) builder</code></li>
+<li><code>State&lt;RegionSelector&lt;T&gt;&gt; createState() =&gt; _RegionSelectorState&lt;T&gt;()</code></li>
+</ul>
+<h6>字段</h6>
+<ul>
+<li><code>final ValueNotifier&lt;RegionSnapshot&gt; notifier</code></li>
 </ul>
 </div>
 </section>
@@ -1631,7 +2269,7 @@ fixed single-world view: off-screen data is clipped instead of repeated.</span><
 <h5>成员</h5>
 <h6>构造</h6>
 <ul>
-<li><pre class="msig"><code>const SphericalGeometry({
+<li><pre class="msig"><code>SphericalGeometry({
   required this.projector,
   required this.scheme,
   this.meshBuilder,
@@ -1681,7 +2319,7 @@ survive panning and zoom changes.</span></li>
 
 Returns <code>null</code> when the image cannot be decoded — the caller keeps drawing
 labels and simply drops the icons, which is better than losing the layer.</span></li>
-<li><code>void dispose() =&gt; image.dispose()</code></li>
+<li><code>void dispose()</code></li>
 </ul>
 <h6>取值</h6>
 <ul>
@@ -1708,6 +2346,10 @@ labels and simply drops the icons, which is better than losing the layer.</span>
   required this.features,
   this.opacity = 1.0,
   this.sprite,
+  this.imageSources,
+  this.registry,
+  this.regionNotifier,
+  this.regionPolicy = RegionPolicy.standard,
 })  : sources = null,
   assert(style != null || controller != null,
   'provide either style or controller')</code></pre></li>
@@ -1718,6 +2360,10 @@ labels and simply drops the icons, which is better than losing the layer.</span>
   required Map&lt;String, List&lt;GeoJsonFeature&gt;&gt; this.sources,
   this.opacity = 1.0,
   this.sprite,
+  this.imageSources,
+  this.registry,
+  this.regionNotifier,
+  this.regionPolicy = RegionPolicy.standard,
 })  : features = const [],
   assert(style != null || controller != null,
   'provide either style or controller')</code></pre> <span class="mdoc">Multi-source variant: each style layer draws only <code>sources[layer.source]</code>.
@@ -1738,6 +2384,22 @@ source, which reads as a stray outline in the wrong colour.</span></li>
 <li><code>final Map&lt;String, List&lt;GeoJsonFeature&gt;&gt;? sources</code> <span class="mdoc">Features keyed by style source id (see [StyleVectorLayer.ofSources]).</span></li>
 <li><code>final double opacity</code></li>
 <li><code>final SpriteAtlas? sprite</code> <span class="mdoc">Icons for <code>icon-image</code>; without one the labels are still drawn.</span></li>
+<li><code>final Map&lt;String, ImageSource&gt;? imageSources</code> <span class="mdoc">Runtime images behind <code>raster</code> layers (A2). When a controller is used its
+registry wins; this field also lets a static style supply images directly.</span></li>
+<li><code>final GeoFeatureRegistry? registry</code> <span class="mdoc">Optional runtime data source.
+
+When set, feature data comes from [GeoFeatureRegistry.sourcesView] and
+per-feature <code>["feature-state", ...]</code> expressions read
+[GeoFeatureRegistry.getFeatureState]. This makes one <code>setData</code> call drive
+rendering, hit-testing and repainting together — the renderer can no
+longer disagree with <code>queryFeatures</code>.
+
+Leaving it <code>null</code> keeps the original declarative behaviour exactly:
+[features] / [sources] are used and no notifier is subscribed.</span></li>
+<li><code>final ValueNotifier&lt;RegionSnapshot&gt;? regionNotifier</code> <span class="mdoc">Optional per-key region notifier. The painter subscribes via
+<code>CustomPainter.repaint</code>, so a region change repaints without rebuilding
+this widget subtree.</span></li>
+<li><code>final RegionPolicy regionPolicy</code> <span class="mdoc">Per-layer semantics: feature test, pixel clip, symbol handling.</span></li>
 </ul>
 </div>
 </section>
@@ -1842,7 +2504,7 @@ cap, so the arc wraps the pole): <strong>one</strong> strip, one image. Drawing 
 wedge per column there meant 4096 meshes per frame, each with a
 different picture, i.e. a sunburst across the whole viewport.</span></li>
 <li><pre class="msig"><code>double fadeOpacity(TileImage image, int now) =&gt;
-  selfFadeOpacity(image.loadedAt, now, fadeDurationMs)</code></pre> <span class="mdoc">Linear self-fade opacity (0→1) for [image] at wall-clock [now].
+  selfFadeOpacity(image.loadedAt, now, effectiveFadeDurationMs)</code></pre> <span class="mdoc">Linear self-fade opacity (0→1) for [image] at wall-clock [now].
 
 A <code>null</code> [TileImage.loadedAt] (e.g. a pre-cached image) is always 1. This
 is the raster-only "load fade" of MapLibre — a tile is blended in from
@@ -1866,6 +2528,16 @@ as zooming until [zoomSettleMs] after the last change.</span></li>
 is rebuilt. Also reclaims stuck queue entries and pumps the queue once.</span></li>
 <li><code>void markRendered(TileKey key) =&gt; _policy.addRenderTile(keyOf(key))</code> <span class="mdoc">Mark a tile as drawn this frame (protects it from eviction).</span></li>
 <li><code>void commitFrame(List&lt;TileDraw&gt; draws)</code> <span class="mdoc">Promote the current frame's draws to the "previous" underlay.</span></li>
+<li><code>void scheduleRetryIfNeeded({required bool hasMissing})</code> <span class="mdoc">本帧仍有缺失瓦片时调用：安排一次延时重绘，让图层重算可见集并重试。
+
+瓦片请求只发生在 <code>TileLayer.paint</code> 里（缺 key → 入队 → 派发）。若首批
+请求全部失败——典型是冷启动时 mbtiles 还在拷贝/打开、栅格源尚未就绪——
+而相机此后不再变化，就<strong>再没有任何东西触发 paint</strong>：地图会一直黑着，
+直到用户拖动（拖动 = 相机变化 = 重绘）。这与 MapLibre「缺少瓦片时保持
+triggerRepaint」同义，也是"冷启动黑屏、动一下就出来"的根因。
+
+退避：200 → 400 → 800 → 1600 → 1600 → 1600 ms，最多 6 次；某帧不再
+缺瓦片即复位。上限保证源真 404 时不会无限重绘。</span></li>
 <li><code>void noteCameraChange({required bool interacting})</code> <span class="mdoc">Note a camera interaction (used for the request debounce).</span></li>
 <li><code>void invalidate()</code> <span class="mdoc">Drop in-flight results of an older camera generation, and clear queued
 requests that belong to the old view.</span></li>
@@ -1881,17 +2553,26 @@ requests that belong to the old view.</span></li>
 <li><code>int get queuedCount =&gt; _scheduler.pendingCount</code></li>
 <li><code>int get requestedCount =&gt; _requested.length</code></li>
 <li><code>int get previousDrawCount =&gt; _previousDraws.length</code></li>
+<li><pre class="msig"><code>int get effectiveFadeDurationMs =&gt;
+  fadeDurationOverrideMs ?? fadeDurationMs</code></pre> <span class="mdoc">生效的淡入时长。</span></li>
 <li><code>int? get crossFadeFromZoom =&gt; _crossFadeFrom</code> <span class="mdoc">The level currently being faded <em>from</em>, or null when not cross-fading.</span></li>
 <li><code>bool get isZooming =&gt; _nowMs &lt; _zoomingUntilMs</code> <span class="mdoc">Whether the camera is currently zooming (within [zoomSettleMs] of the last
 zoom change). Drives [planTileRequest]'s <code>suspendAncestors</code>.</span></li>
 <li><pre class="msig"><code>List&lt;TileDraw&gt; get previousDraws =&gt;
   _previousDraws.where(isLive).toList(growable: false)</code></pre> <span class="mdoc">The draw commands of the previous frame (still cached ones only).</span></li>
+<li><code>bool get isInteracting =&gt; cameraInteracting</code></li>
 </ul>
 <h6>字段</h6>
 <ul>
 <li><code>final GlobeRasterSource source</code></li>
 <li><code>static const int fadeDurationMs = 300</code> <span class="mdoc">Self-fade window for a freshly decoded raster tile (ms). Mirrors
 MapLibre's <code>fadeDuration</code> (default 300).</span></li>
+<li><code>int? fadeDurationOverrideMs</code> <span class="mdoc">覆盖淡入时长（<code>null</code> = 用 [fadeDurationMs]）。
+
+由 <code>TileLayer</code> 每帧按<strong>相机速度</strong>设置：快速拖动/自动旋转时置 0。
+原因很实际——300ms 的淡入意味着"新瓦片以半透明逐渐显影"，画面静止时是优点，
+但画面在动时，一圈正在淡入的瓦片连起来就是<strong>拖影</strong>（实测自动旋转调快后
+非常明显）。运动时直接不淡入，宁可"啪"一下出现，也不要糊成一片。</span></li>
 <li><code>static const int crossFadeDurationMs = 300</code> <span class="mdoc">Duration of a zoom-level cross-fade (ms). Mirrors MapLibre's
 <code>fadeDuration</code>-based zoom transition between a parent and its child.</span></li>
 <li><code>VoidCallback? onCrossFadeStart</code> <span class="mdoc">Notifies the host when a new zoom transition starts, so it can begin the
@@ -1899,6 +2580,9 @@ per-frame repaint loop even while the camera is otherwise stationary.</span></li
 <li><code>static const int zoomSettleMs = 250</code> <span class="mdoc">How long after the last zoom change the camera is still treated as
 "zooming" (ms). Long enough to cover a continuous pinch, short enough to
 resume parent requests promptly after the finger lifts.</span></li>
+<li><code>static bool cameraInteracting = false</code> <span class="mdoc">当前是否有任意 GeoMap 正在交互。栅格层与 MVT 层都据此在交互期降低
+数据层级（MapLibre <code>overscaledZ</code> 思路）；停下 debounceMillis 后自动恢复。</span></li>
+<li><code>static int interactionZoomBias = 1</code> <span class="mdoc">交互期数据层级下压几级。1 = 粗一级（瓦片数约 1/4）；2 = 粗两级。</span></li>
 </ul>
 </div>
 </section>
@@ -1910,7 +2594,7 @@ resume parent requests promptly after the finger lifts.</span></li>
 <h5>成员</h5>
 <h6>构造</h6>
 <ul>
-<li><code>const TileGeometry()</code></li>
+<li><code>TileGeometry()</code></li>
 </ul>
 <h6>方法</h6>
 <ul>
@@ -2024,11 +2708,24 @@ always draws at full opacity.</span></li>
 </ul>
 </div>
 </section>
-<h3 id="gm-grp-enum">枚举（Enums）<span class="cnt">3</span></h3>
-<div class="chips"><a class="chip" href="#gm-DebugTilesMode">DebugTilesMode</a><a class="chip" href="#gm-PopupAnchor">PopupAnchor</a><a class="chip" href="#gm-TileLayerMode">TileLayerMode</a></div>
+<h3 id="gm-grp-enum">枚举（Enums）<span class="cnt">5</span></h3>
+<div class="chips"><a class="chip" href="#gm-DebugTilesMode">DebugTilesMode</a><a class="chip" href="#gm-GeoJsonRenderPreset">GeoJsonRenderPreset</a><a class="chip" href="#gm-PopupAnchor">PopupAnchor</a><a class="chip" href="#gm-RegionFeatureTest">RegionFeatureTest</a><a class="chip" href="#gm-TileLayerMode">TileLayerMode</a></div>
 <section class="symbol" id="gm-DebugTilesMode">
 <h4 class="sym"><span class="nm">DebugTilesMode</span><span class="badge">枚举</span></h4>
 <pre class="sig"><code>enum DebugTilesMode</code></pre>
+</section>
+<section class="symbol" id="gm-GeoJsonRenderPreset">
+<h4 class="sym"><span class="nm">GeoJsonRenderPreset</span><span class="badge">枚举</span></h4>
+<pre class="sig"><code>enum GeoJsonRenderPreset</code></pre>
+<p>渲染策略预设。</p>
+<div class="members">
+<h5>成员</h5>
+<h6>枚举值</h6>
+<ul>
+<li><code>visualFidelity</code></li>
+<li><code>fastLoad</code></li>
+</ul>
+</div>
 </section>
 <section class="symbol" id="gm-PopupAnchor">
 <h4 class="sym"><span class="nm">PopupAnchor</span><span class="badge">枚举</span></h4>
@@ -2048,6 +2745,20 @@ always draws at full opacity.</span></li>
 <li><code>topRight</code></li>
 <li><code>bottomLeft</code></li>
 <li><code>bottomRight</code></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="gm-RegionFeatureTest">
+<h4 class="sym"><span class="nm">RegionFeatureTest</span><span class="badge">枚举</span></h4>
+<pre class="sig"><code>enum RegionFeatureTest</code></pre>
+<p>How vector features are tested against the region.</p>
+<div class="members">
+<h5>成员</h5>
+<h6>枚举值</h6>
+<ul>
+<li><code>none</code></li>
+<li><code>bounds</code></li>
+<li><code>contains</code></li>
 </ul>
 </div>
 </section>
@@ -2140,8 +2851,8 @@ always draws at full opacity.</span></li>
 <p>The screen position of [point] for picking, or <code>null</code> when it cannot be picked (the far side of the globe, or a non-finite coordinate).</p>
 </section>
 <h2 id="core-lib">库 <code>package:geo_map_core</code>（再导出部分）</h2>
-<h3 id="core-grp-class">类（Classes）<span class="cnt">19</span></h3>
-<div class="chips"><a class="chip" href="#core-Expr">Expr</a><a class="chip" href="#core-ExpressionContext">ExpressionContext</a><a class="chip" href="#core-GeoEngineTuning">GeoEngineTuning</a><a class="chip" href="#core-GeoJsonFeature">GeoJsonFeature</a><a class="chip" href="#core-GeoJsonGeometry">GeoJsonGeometry</a><a class="chip" href="#core-GeoTileSource">GeoTileSource</a><a class="chip" href="#core-LineStringGeometry">LineStringGeometry</a><a class="chip" href="#core-MultiLineStringGeometry">MultiLineStringGeometry</a><a class="chip" href="#core-MultiPolygonGeometry">MultiPolygonGeometry</a><a class="chip" href="#core-PointGeometry">PointGeometry</a><a class="chip" href="#core-PolygonGeometry">PolygonGeometry</a><a class="chip" href="#core-PropertyValue">PropertyValue</a><a class="chip" href="#core-SpriteIcon">SpriteIcon</a><a class="chip" href="#core-SpriteIndex">SpriteIndex</a><a class="chip" href="#core-StyleColor">StyleColor</a><a class="chip" href="#core-StyleDocument">StyleDocument</a><a class="chip" href="#core-StyleLayer">StyleLayer</a><a class="chip" href="#core-StyleSpec">StyleSpec</a><a class="chip" href="#core-TileFetchResult">TileFetchResult</a></div>
+<h3 id="core-grp-class">类（Classes）<span class="cnt">22</span></h3>
+<div class="chips"><a class="chip" href="#core-Expr">Expr</a><a class="chip" href="#core-ExpressionContext">ExpressionContext</a><a class="chip" href="#core-GeoBounds">GeoBounds</a><a class="chip" href="#core-GeoEngineTuning">GeoEngineTuning</a><a class="chip" href="#core-GeoJsonFeature">GeoJsonFeature</a><a class="chip" href="#core-GeoJsonGeometry">GeoJsonGeometry</a><a class="chip" href="#core-GeoTileSource">GeoTileSource</a><a class="chip" href="#core-LineStringGeometry">LineStringGeometry</a><a class="chip" href="#core-MultiLineStringGeometry">MultiLineStringGeometry</a><a class="chip" href="#core-MultiPolygonGeometry">MultiPolygonGeometry</a><a class="chip" href="#core-PointGeometry">PointGeometry</a><a class="chip" href="#core-PolygonGeometry">PolygonGeometry</a><a class="chip" href="#core-PropertyValue">PropertyValue</a><a class="chip" href="#core-RegionInput">RegionInput</a><a class="chip" href="#core-RegionSnapshot">RegionSnapshot</a><a class="chip" href="#core-SpriteIcon">SpriteIcon</a><a class="chip" href="#core-SpriteIndex">SpriteIndex</a><a class="chip" href="#core-StyleColor">StyleColor</a><a class="chip" href="#core-StyleDocument">StyleDocument</a><a class="chip" href="#core-StyleLayer">StyleLayer</a><a class="chip" href="#core-StyleSpec">StyleSpec</a><a class="chip" href="#core-TileFetchResult">TileFetchResult</a></div>
 <section class="symbol" id="core-Expr">
 <h4 class="sym"><span class="nm">Expr</span><span class="badge">类</span></h4>
 <pre class="sig"><code>abstract class Expr</code></pre>
@@ -2177,6 +2888,7 @@ always draws at full opacity.</span></li>
   required this.zoom,
   this.properties = const {},
   this.variables = const {},
+  this.featureState = const {},
 })</code></pre></li>
 </ul>
 <h6>字段</h6>
@@ -2184,6 +2896,40 @@ always draws at full opacity.</span></li>
 <li><code>final double zoom</code></li>
 <li><code>final Map&lt;String, Object?&gt; properties</code></li>
 <li><code>final Map&lt;String, Object?&gt; variables</code> <span class="mdoc">Bindings introduced by [<code>let</code>] expressions.</span></li>
+<li><code>final Map&lt;String, Object?&gt; featureState</code> <span class="mdoc">Runtime state for the current feature (<code>["feature-state", key]</code>).
+
+Kept separate from [properties]: state is owned by the host, is not part
+of the GeoJSON payload, and changes without replacing the feature. Empty
+by default so every pre-existing caller keeps its old behaviour.</span></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="core-GeoBounds">
+<h4 class="sym"><span class="nm">GeoBounds</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class GeoBounds</code></pre>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><pre class="msig"><code>const GeoBounds({
+  required this.south,
+  required this.west,
+  required this.north,
+  required this.east,
+})</code></pre></li>
+</ul>
+<h6>方法</h6>
+<ul>
+<li><pre class="msig"><code>bool contains(double lat, double lng) =&gt;
+  lat &gt;= south &amp;&amp; lat &lt;= north &amp;&amp; lng &gt;= west &amp;&amp; lng &lt;= east</code></pre></li>
+<li><code>String toString() =&gt; 'GeoBounds($south,$west,$north,$east)'</code></li>
+</ul>
+<h6>字段</h6>
+<ul>
+<li><code>final double south</code></li>
+<li><code>final double west</code></li>
+<li><code>final double north</code></li>
+<li><code>final double east</code></li>
 </ul>
 </div>
 </section>
@@ -2436,6 +3182,73 @@ smaller number.</span></li>
 </ul>
 </div>
 </section>
+<section class="symbol" id="core-RegionInput">
+<h4 class="sym"><span class="nm">RegionInput</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class RegionInput</code></pre>
+<p>Producer input. Heavy inputs can be normalised in an isolate before the controller creates a [RegionSnapshot].</p>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><pre class="msig"><code>const RegionInput({
+  required this.bounds,
+  this.rings = const &lt;List&lt;LatLng&gt;&gt;[],
+})</code></pre></li>
+</ul>
+<h6>字段</h6>
+<ul>
+<li><code>final GeoBounds bounds</code></li>
+<li><code>final List&lt;List&lt;LatLng&gt;&gt; rings</code></li>
+</ul>
+</div>
+</section>
+<section class="symbol" id="core-RegionSnapshot">
+<h4 class="sym"><span class="nm">RegionSnapshot</span><span class="badge">类</span></h4>
+<pre class="sig"><code>class RegionSnapshot</code></pre>
+<p>Immutable runtime region state published by <code>RegionController</code>.</p>
+<div class="members">
+<h5>成员</h5>
+<h6>构造</h6>
+<ul>
+<li><pre class="msig"><code>const RegionSnapshot({
+  required this.key,
+  required this.revision,
+  required this.enabled,
+  required this.bounds,
+  this.rings = const &lt;List&lt;LatLng&gt;&gt;[],
+})</code></pre></li>
+</ul>
+<h6>方法</h6>
+<ul>
+<li><pre class="msig"><code>bool intersectsBounds(GeoBounds other) =&gt;
+  enabled &amp;&amp; _boundsOverlap(bounds, other)</code></pre> <span class="mdoc">Whether [other] overlaps this region (bbox stage).</span></li>
+<li><code>bool containsPoint(LatLng point)</code> <span class="mdoc">Exact point test. Falls back to bbox containment when no rings exist.</span></li>
+<li><code>bool intersectsGeometry(GeoJsonGeometry geometry)</code> <span class="mdoc">Conservative geometry test used by both the painter and hit-testing.
+
+Points are tested exactly. Lines and polygons use bbox overlap so a
+weather polygon crossing the corridor is never dropped just because all
+of its vertices lie outside the corridor.</span></li>
+<li><pre class="msig"><code>bool sameAs(RegionSnapshot other) =&gt;
+  key == other.key &amp;&amp;
+  enabled == other.enabled &amp;&amp;
+  _boundsSame(bounds, other.bounds) &amp;&amp;
+  _ringsSame(rings, other.rings)</code></pre></li>
+</ul>
+<h6>取值</h6>
+<ul>
+<li><code>bool get hasPolygon =&gt; rings.isNotEmpty</code></li>
+</ul>
+<h6>字段</h6>
+<ul>
+<li><code>final String key</code></li>
+<li><code>final int revision</code></li>
+<li><code>final bool enabled</code></li>
+<li><code>final GeoBounds bounds</code> <span class="mdoc">Coarse geographic bounds. Always present, even without polygon rings.</span></li>
+<li><code>final List&lt;List&lt;LatLng&gt;&gt; rings</code> <span class="mdoc">Optional GeoJSON-style rings: first ring is the outer ring, the rest are
+holes. Longitudes may be unwrapped by the producer to keep ±180° intact.</span></li>
+</ul>
+</div>
+</section>
 <section class="symbol" id="core-SpriteIcon">
 <h4 class="sym"><span class="nm">SpriteIcon</span><span class="badge">类</span></h4>
 <pre class="sig"><code>class SpriteIcon</code></pre>
@@ -2660,7 +3473,12 @@ The zoom argument exists because MapLibre lets a filter reference
 </ul>
 <h6>取值</h6>
 <ul>
-<li><code>bool get isSupported =&gt; type == 'fill' || type == 'line' || type == 'symbol'</code> <span class="mdoc">Whether the M1 renderer can draw this layer type.</span></li>
+<li><pre class="msig"><code>bool get isSupported =&gt;
+  type == 'background' ||
+  type == 'fill' ||
+  type == 'line' ||
+  type == 'symbol' ||
+  type == 'raster'</code></pre> <span class="mdoc">Whether the M1 renderer can draw this layer type.</span></li>
 </ul>
 <h6>字段</h6>
 <ul>
@@ -2786,11 +3604,16 @@ Call it through [matches], which supplies the zoom.</span></li>
 <p>在某一缩放层级上对单个要素的谓词。</p>
 <p>zoom 可选，因此没有相机的调用方（测试、从不提及 <code>[\"zoom\"]</code> 的过滤器）仍可询问 <code>matches(props)</code>；此时含义为“zoom 0”。</p>
 </section>
-<h3 id="core-grp-function">函数（Functions）<span class="cnt">9</span></h3>
-<div class="chips"><a class="chip" href="#core-compileFilter">compileFilter</a><a class="chip" href="#core-normalizeRingWinding">normalizeRingWinding</a><a class="chip" href="#core-parseGeoJsonFeatures">parseGeoJsonFeatures</a><a class="chip" href="#core-pointInMultiPolygon">pointInMultiPolygon</a><a class="chip" href="#core-pointInPolygon">pointInPolygon</a><a class="chip" href="#core-pointInRing">pointInRing</a><a class="chip" href="#core-ringSignedArea">ringSignedArea</a><a class="chip" href="#core-splitRingAtSeam">splitRingAtSeam</a><a class="chip" href="#core-unwrapLongitudes">unwrapLongitudes</a></div>
+<h3 id="core-grp-function">函数（Functions）<span class="cnt">11</span></h3>
+<div class="chips"><a class="chip" href="#core-compileFilter">compileFilter</a><a class="chip" href="#core-geometryBounds">geometryBounds</a><a class="chip" href="#core-normalizeRingWinding">normalizeRingWinding</a><a class="chip" href="#core-parseGeoJsonFeatures">parseGeoJsonFeatures</a><a class="chip" href="#core-pointInMultiPolygon">pointInMultiPolygon</a><a class="chip" href="#core-pointInPolygon">pointInPolygon</a><a class="chip" href="#core-pointInRing">pointInRing</a><a class="chip" href="#core-prepareRegionInput">prepareRegionInput</a><a class="chip" href="#core-ringSignedArea">ringSignedArea</a><a class="chip" href="#core-splitRingAtSeam">splitRingAtSeam</a><a class="chip" href="#core-unwrapLongitudes">unwrapLongitudes</a></div>
 <section class="symbol" id="core-compileFilter">
 <h4 class="sym"><span class="nm">compileFilter</span><span class="badge">函数</span></h4>
 <pre class="sig"><code>FeaturePredicate compileFilter(Object? json)</code></pre>
+</section>
+<section class="symbol" id="core-geometryBounds">
+<h4 class="sym"><span class="nm">geometryBounds</span><span class="badge">函数</span></h4>
+<pre class="sig"><code>GeoBounds? geometryBounds(GeoJsonGeometry geometry)</code></pre>
+<p>Geographic bounding box of a GeoJSON geometry, or <code>null</code> when empty.</p>
 </section>
 <section class="symbol" id="core-normalizeRingWinding">
 <h4 class="sym"><span class="nm">normalizeRingWinding</span><span class="badge">函数</span></h4>
@@ -2832,6 +3655,11 @@ Call it through [matches], which supplies the zoom.</span></li>
 })</code></pre>
 <p>[point] 是否落在闭合环 [ring] 内。</p>
 <p>使用奇偶规则，因此环的绕向无关。<code>includeBoundary</code> 决定恰好落在边上的点是否算内部（默认：算）。顶点少于三个的环返回 <code>false</code>。</p>
+</section>
+<section class="symbol" id="core-prepareRegionInput">
+<h4 class="sym"><span class="nm">prepareRegionInput</span><span class="badge">函数</span></h4>
+<pre class="sig"><code>RegionInput prepareRegionInput(RegionInput input)</code></pre>
+<p>Normalise rings in a background isolate: unwrap longitudes so a ring crossing ±180° stays continuous in screen space.</p>
 </section>
 <section class="symbol" id="core-ringSignedArea">
 <h4 class="sym"><span class="nm">ringSignedArea</span><span class="badge">函数</span></h4>

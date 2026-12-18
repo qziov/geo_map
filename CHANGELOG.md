@@ -2,6 +2,28 @@
 
 ## 0.2.1 (unreleased)
 
+### Added — 地理范围掩膜 / 区域过滤（2026-12-18）
+
+新增运行时区域状态与按层语义配置，用于气象图层按航路走廊 / 机场多边形等范围筛选显示：
+
+- `RegionController`：每地图实例一个，`key → ValueNotifier<RegionSnapshot>` 独立 revision；
+  `setRegion` / `setRegionAsync`（重环走 `compute` isolate）/ `setEnabled` / `bindSource`。
+- `RegionSnapshot` / `RegionInput`：纯 Dart 几何（bbox、rings、跨 ±180°、`pointInPolygon`），
+  `RegionScope` / `RegionSelector` 只供业务 UI 读取。
+- `RegionPolicy`：每层可配 `featureTest`（none/bounds/contains）、`clipGeometry`、
+  `filterSymbols`、`clipSymbols`、`tileRoi`，内置 `standard` / `boundsOnly` /
+  `filterOnly` / `clipOnly` / `strict`。
+- `StyleVectorLayer`、`MvtVectorLayer`、`GeoJsonLayer`、`GlobeImageLayer`、style `raster`
+  支持 `regionNotifier`；`GeoFeatureRegistry` / `MapHandle` 支持 `bindSource` 查询一致性。
+- `RegionClipCache`：Flat 世界副本投影 / Globe 地平线裁剪，按 owner 共享缓存。
+- `GeoJsonLayer.fastLoad` 透传 `regionNotifier` / `regionPolicy`。
+- MVT 三层过滤：瓦片 ROI → 要素 bbox / 符号锚点筛选 → fill/line `regionClip`。
+- 修复 `paintImageOverlay` 在 2D + 等经纬度栅格（`mercator-sampling: false`）误走球面投影；
+  Flat 非 Mercator 网格补齐可见世界副本。
+
+文档：`docs/geo_map_api.md` §6 F / §11、`docs/REGION_MASK_DESIGN.md`、自动参考 `geo_map_api_zh.*`；
+示例：`globe_lab` 可拖动区域 + 全球气象 + 真实 ACHN 雷达 + 风场 fastLoad。
+
 ### Added — 视口内源要素查询（MapLibre `querySourceFeatures` 等价物，2026-12-11）
 
 `MvtVectorLayer` 新增 `sourceLayer` + `onFeaturesChanged` 参数，业务层可监听
