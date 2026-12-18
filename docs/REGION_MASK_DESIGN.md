@@ -356,3 +356,13 @@ StyleVectorLayer(
 3. **Globe 像素级裁剪采用地平线裁剪 Path**：不是 Stencil Buffer / mask texture；极端跨地平线形态建议继续用视觉回归测试覆盖。
 4. **Isolate 只做环归一化**：未建 R-Tree；500 顶点阈值可配置。
 5. **符号层**：按 region 过滤可见要素，但不做像素级裁切，避免出现半个标签。
+
+### 11.6 风场数据验证（GeoJsonLayer.fastLoad）
+
+`globe_lab/assets/vector/wind_streamlines.geojson`（23.5MB，2873 条 LineString + 2873 个箭头 Point，约 28.7 万顶点）验证：
+
+- 解析：`rootBundle.loadString` 后用 `compute()` 执行 `jsonDecode + parseGeoJsonFeatures`，不阻塞 UI；
+- 渲染：`GeoJsonLayer(preset: GeoJsonRenderPreset.fastLoad, sourceLayer: 'wind', regionNotifier: ...)`，
+  索引在 `Isolate.run` 内构建，MvtVectorLayer 只绘制可见瓦片；
+- 本机 `tool/wind_bench.dart` 基准：read 30ms / jsonDecode 101ms / parse 27ms / index 135ms（合计 293ms，worker 侧）；
+- 这样 `fastLoad` 解决“每帧 O(全量顶点)”问题，`compute` 解决“主线程 JSON 解析”问题，两者配合使用。
