@@ -301,6 +301,7 @@ C --> Q[sourceId → regionKey 查询过滤]
   - 新增 `test/region/region_controller_test.dart`。
 - `globe_lab`：
   - 新增 `lib/lab/examples/region_mask_example.dart`，在 `lib/lab/registry.dart` 注册；
+  - 首版示例已按反馈改为**可拖动区域 + 全球数据 + 一键掩膜开关**：用绿色手柄拖动航路框，全球颠簸/积冰/闪电/雷达影像随掩膜实时显隐；
   - 该仓库工作区原本已有大量未提交改动，示例文件保持未提交，避免与既有改动混杂。
 
 ### 11.2 已实现的 API 形态
@@ -333,7 +334,7 @@ StyleVectorLayer(
 | Core 单测 | `flutter test` | **541 passed** |
 | geo_map 单测 | `flutter test` | **206 passed** |
 | globe_lab 示例分析 | `flutter analyze lib` | No issues found |
-| globe_lab 构建 | `flutter build windows --debug` | 成功，生成 `build/windows/x64/runner/Debug/globe_lab.exe` |
+| globe_lab 构建 | `flutter build windows --debug` | 成功，生成 `build/windows/x64/runner/Debug/globe_lab.exe`（可拖动区域版复验同样成功） |
 
 示例覆盖：航路走廊 / 机场双 Region、矢量面与点筛选、雷达 raster clip、2D/3D 切换、点击查询一致性、640 点缓冲区 `setRegionAsync`。
 
