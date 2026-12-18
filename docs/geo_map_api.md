@@ -1106,6 +1106,7 @@ StyleVectorLayer(
   features: const [],
   registry: registry,
   regionNotifier: regions['route'],
+  regionPolicy: RegionPolicy.standard, // 可换 boundsOnly / filterOnly / clipOnly / strict
 );
 ```
 
@@ -1120,7 +1121,8 @@ StyleVectorLayer(
 | `setEnabled(key, bool)` | 开关某个区域；关闭后该区域绑定的图层恢复显示全部 |
 | `bindSource(sourceId, regionKey)` | 让 `GeoFeatureRegistry` / `MapHandle.queryRenderedFeatures` 与绘制使用同一过滤 |
 | `RegionScope` / `RegionSelector` | 只给业务 UI（图例/状态条）读取快照；不用于绘制层 |
-| `RegionClipCache` | 将区域 rings 投影为屏幕 `Path`，Flat 处理世界副本、Globe 复用 `clipRingToHorizon` |
+| `RegionClipCache` | 将区域 rings 投影为屏幕 `Path`，Flat 处理世界副本、Globe 复用 `clipRingToHorizon`；按 `owner` 共享缓存 |
+| `RegionPolicy` | 每层语义：`featureTest`（none/bounds/contains）、`clipGeometry`、`filterSymbols`、`clipSymbols`、`tileRoi`；内置 `standard` / `boundsOnly` / `filterOnly` / `clipOnly` / `strict` |
 | `MapHandle(regions: ...)` | 可选传入；`queryRenderedFeatures` 自动按绑定过滤 |
 
 ### 11.2 各层策略

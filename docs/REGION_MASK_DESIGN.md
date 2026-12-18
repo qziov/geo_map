@@ -366,3 +366,10 @@ StyleVectorLayer(
   索引在 `Isolate.run` 内构建，MvtVectorLayer 只绘制可见瓦片；
 - 本机 `tool/wind_bench.dart` 基准：read 30ms / jsonDecode 101ms / parse 27ms / index 135ms（合计 293ms，worker 侧）；
 - 这样 `fastLoad` 解决“每帧 O(全量顶点)”问题，`compute` 解决“主线程 JSON 解析”问题，两者配合使用。
+
+### 11.7 语义配置与边界增强（后续补强）
+
+- `RegionPolicy`：每层可配 `featureTest`（`none` / `bounds` / `contains`）、`clipGeometry`、`filterSymbols`、`clipSymbols`、`tileRoi`；内置 `standard` / `boundsOnly` / `filterOnly` / `clipOnly` / `strict`，示例配置面板可直接切换验证。
+- `RegionClipCache` 支持按 `owner`（per-key notifier）通过 `Expando` 共享缓存：同一 region 被多个 painter 使用时只投影一次，最多保留 4 个相机/视口条目。
+- Flat 非 Mercator 栅格网格按 `visibleWorldCopies` 重复绘制世界副本，跨 ±180° 平移不再缺图。
+- MVT 符号层支持 `clipSymbols` 选项（默认关闭，避免半个标签）；标准模式为锚点过滤。

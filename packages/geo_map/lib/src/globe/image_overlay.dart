@@ -165,6 +165,28 @@ void paintImageOverlay(
   var allFront = true;
   var anyFront = false;
 
+  // Flat non-Mercator meshes still repeat on visible world copies. The mesh
+  // itself is projected once; draw copies are translated by worldSize.
+  var flatWorldSize = 0.0;
+  var flatK0 = 0;
+  var flatK1 = 0;
+  if (flat) {
+    final delegate = camera.projectionDelegate;
+    flatWorldSize = delegate is FlatProjectionDelegate
+        ? delegate.worldSize
+        : (256 * math.pow(2, camera.zoom)).toDouble();
+    final tl = camera.project(LatLng(north, west));
+    final br = camera.project(LatLng(south, east));
+    final (k0, k1) = visibleWorldCopies(
+      baseX: tl.x,
+      spanPx: (br.x - tl.x).abs(),
+      worldSize: flatWorldSize,
+      viewportWidth: size.width,
+    );
+    flatK0 = k0;
+    flatK1 = k1;
+  }
+
   for (var j = 0; j <= n; j++) {
     final fy = j / n;
     final lat = mercatorSampling
@@ -257,7 +279,16 @@ void paintImageOverlay(
     canvas.clipPath(clipPath);
   }
   if (regionClip != null) canvas.clipPath(regionClip);
-  canvas.drawVertices(vertices, ui.BlendMode.srcOver, paint);
+  if (flat) {
+    for (var k = flatK0; k <= flatK1; k++) {
+      canvas.save();
+      if (k != 0) canvas.translate(k * flatWorldSize, 0);
+      canvas.drawVertices(vertices, ui.BlendMode.srcOver, paint);
+      canvas.restore();
+    }
+  } else {
+    canvas.drawVertices(vertices, ui.BlendMode.srcOver, paint);
+  }
   canvas.restore();
 
   if (deferVertices != null) {

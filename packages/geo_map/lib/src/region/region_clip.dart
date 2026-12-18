@@ -36,11 +36,23 @@ typedef _ClipKey = ({
 });
 
 /// Caches one clip path per `region + camera + viewport` combination.
+///
+/// When [pathFor] receives an `owner` (the per-key `ValueNotifier`), the cache
+/// is shared across every painter bound to that notifier via an [Expando], so
+/// ten weather layers referencing the same region project the rings once.
 class RegionClipCache {
+  static final Expando<Map<_ClipKey, ui.Path>> _shared =
+      Expando<Map<_ClipKey, ui.Path>>();
+
   ui.Path? _path;
   _ClipKey? _key;
 
-  ui.Path? pathFor(RegionSnapshot? region, MapCamera camera, ui.Size size) {
+  ui.Path? pathFor(
+    RegionSnapshot? region,
+    MapCamera camera,
+    ui.Size size, {
+    Object? owner,
+  }) {
     if (region == null || !region.enabled || !region.hasPolygon) return null;
     if (size.isEmpty) return null;
 
@@ -53,6 +65,21 @@ class RegionClipCache {
       width: size.width,
       height: size.height,
     );
+
+    if (owner != null) {
+      final cache = _shared[owner] ??= <_ClipKey, ui.Path>{};
+      final cached = cache[key];
+      if (cached != null) return cached;
+      final path = flat
+          ? _flatPath(region, camera, size)
+          : _globePath(region, camera, size);
+      cache[key] = path;
+      while (cache.length > 4) {
+        cache.remove(cache.keys.first);
+      }
+      return path;
+    }
+
     if (_key == key && _path != null) return _path;
 
     final path = flat

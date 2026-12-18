@@ -149,7 +149,12 @@ class _ImagePainter extends CustomPainter {
         opacity: opacity,
         mercatorSampling: mercatorSampling,
         subdivisions: subdivisions,
-        regionClip: _regionClip.pathFor(regionNotifier?.value, camera, size),
+        regionClip: _regionClip.pathFor(
+          regionNotifier?.value,
+          camera,
+          size,
+          owner: regionNotifier,
+        ),
       );
 
   @override

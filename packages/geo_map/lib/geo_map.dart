@@ -88,6 +88,7 @@ export 'package:geo_map_core/geo_map_core.dart'
         geometryBounds;
 export 'src/region/region_controller.dart';
 export 'src/region/region_clip.dart';
+export 'src/region/region_policy.dart';
 export 'src/style/style_controller.dart';
 export 'src/style/sprite_atlas.dart';
 export 'src/style/style_vector_layer.dart';

@@ -1034,6 +1034,7 @@ StyleVectorLayer(
   features: const [],
   registry: registry,
   regionNotifier: regions[&#x27;route&#x27;],
+  regionPolicy: RegionPolicy.standard, // 可换 boundsOnly / filterOnly / clipOnly / strict
 );</code></pre>
 <h3 id="111-核心-api">11.1 核心 API</h3>
 <table>
@@ -1046,7 +1047,8 @@ StyleVectorLayer(
 <tr><td><code>setEnabled(key, bool)</code></td><td>开关某个区域；关闭后该区域绑定的图层恢复显示全部</td></tr>
 <tr><td><code>bindSource(sourceId, regionKey)</code></td><td>让 <code>GeoFeatureRegistry</code> / <code>MapHandle.queryRenderedFeatures</code> 与绘制使用同一过滤</td></tr>
 <tr><td><code>RegionScope</code> / <code>RegionSelector</code></td><td>只给业务 UI（图例/状态条）读取快照；不用于绘制层</td></tr>
-<tr><td><code>RegionClipCache</code></td><td>将区域 rings 投影为屏幕 <code>Path</code>，Flat 处理世界副本、Globe 复用 <code>clipRingToHorizon</code></td></tr>
+<tr><td><code>RegionClipCache</code></td><td>将区域 rings 投影为屏幕 <code>Path</code>，Flat 处理世界副本、Globe 复用 <code>clipRingToHorizon</code>；按 <code>owner</code> 共享缓存</td></tr>
+<tr><td><code>RegionPolicy</code></td><td>每层语义：<code>featureTest</code>（none/bounds/contains）、<code>clipGeometry</code>、<code>filterSymbols</code>、<code>clipSymbols</code>、<code>tileRoi</code>；内置 <code>standard</code> / <code>boundsOnly</code> / <code>filterOnly</code> / <code>clipOnly</code> / <code>strict</code></td></tr>
 <tr><td><code>MapHandle(regions: ...)</code></td><td>可选传入；<code>queryRenderedFeatures</code> 自动按绑定过滤</td></tr>
 </tbody>
 </table>
