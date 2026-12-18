@@ -1126,7 +1126,7 @@ StyleVectorLayer(
 ### 11.2 各层策略
 
 - **GeoJSON / `StyleVectorLayer`**：bbox 粗筛 + 点精确 `pointInPolygon`；线/面按 bbox 保守保留（避免把穿越走廊的天气区误删）。要素多时改用 `GeoJsonLayer(preset: GeoJsonRenderPreset.fastLoad, regionNotifier: ...)`：解析放 `compute`，虚拟瓦片索引在 isolate 建，每帧只画可见瓦片。
-- **`MvtVectorLayer`**：按区域 bbox 过滤可视瓦片（`TileSelector` 结果再过滤）；不做 MVT 要素级地理精筛。
+- **`MvtVectorLayer`**：三层过滤——① 可视瓦片按区域 bbox 取 ROI；② 要素按 bbox 跳过（面/线）或按锚点精确 `containsPoint`（符号）；③ fill/line 绘制再套 `regionClip`，保证跨边界的几何不会画出掩膜外像素；符号不做像素裁切。
 - **Raster / `StyleVectorLayer(type:'raster')` / `GlobeImageLayer`**：先与区域 bbox 相交，再用 `RegionClipCache` 的 `regionClip` 裁剪。
 - **符号层**：按区域过滤要素，不做像素级切边，避免出现半个标签。
 - **底图 `TileLayer`**：默认不接区域过滤；需要时显式接入。

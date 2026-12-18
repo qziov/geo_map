@@ -351,7 +351,7 @@ StyleVectorLayer(
 
 ### 11.5 已知限制 / 后续项
 
-1. **MVT 只做瓦片 bbox ROI**：未做 MVT 要素级地理精筛（要素在 tile 坐标系，需引入 tile→LatLng 的逐要素反算）。GeoJSON 矢量已做点精确、面/线保守筛选。
+1. **MVT 区域过滤已补三层**：瓦片 bbox ROI + 要素 bbox 跳过（面/线）/锚点精确判断（符号）+ fill/line 绘制 `regionClip`。要素级仍是 bbox 保守筛选，不做任意多边形与线/面的精确几何求交（跨边界部分靠 clipPath 裁掉）。
 2. **clipPath 缓存仍是 painter 局部**：同一 region 被多个图层使用时，各 painter 各自派生一次 Path；设计中的“跨层共享一份屏幕 Path”尚未实现。
 3. **Globe 像素级裁剪采用地平线裁剪 Path**：不是 Stencil Buffer / mask texture；极端跨地平线形态建议继续用视觉回归测试覆盖。
 4. **Isolate 只做环归一化**：未建 R-Tree；500 顶点阈值可配置。

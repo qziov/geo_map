@@ -1012,6 +1012,71 @@ class _FillMeshBatcher {
   }
 }
 
+final Expando<GeoBounds> _mvtFeatureBoundsCache = Expando<GeoBounds>();
+
+GeoBounds _mvtBounds(Iterable<Vec2> points, TileKey key) {
+  var minLat = double.infinity;
+  var maxLat = -double.infinity;
+  var minLng = double.infinity;
+  var maxLng = -double.infinity;
+  for (final point in points) {
+    final ll = mvtTilePointToLatLng(
+      point,
+      z: key.z,
+      tileX: key.x,
+      tileY: key.y,
+      extent: 1,
+    );
+    if (ll.latitude < minLat) minLat = ll.latitude;
+    if (ll.latitude > maxLat) maxLat = ll.latitude;
+    if (ll.longitude < minLng) minLng = ll.longitude;
+    if (ll.longitude > maxLng) maxLng = ll.longitude;
+  }
+  return GeoBounds(south: minLat, west: minLng, north: maxLat, east: maxLng);
+}
+
+bool _mvtRegionAllowsFill(
+  RegionSnapshot? region,
+  MvtFillPolygon polygon,
+  TileKey key,
+) {
+  if (region == null || !region.enabled) return true;
+  final bounds = _mvtFeatureBoundsCache[polygon] ??= () {
+    final pts = <Vec2>[];
+    for (final ring in polygon.rings) {
+      pts.addAll(ring);
+    }
+    return _mvtBounds(pts, key);
+  }();
+  return region.intersectsBounds(bounds);
+}
+
+bool _mvtRegionAllowsLine(
+  RegionSnapshot? region,
+  MvtPolyline line,
+  TileKey key,
+) {
+  if (region == null || !region.enabled) return true;
+  final bounds = _mvtFeatureBoundsCache[line] ??= _mvtBounds(line.points, key);
+  return region.intersectsBounds(bounds);
+}
+
+bool _mvtRegionAllowsSymbol(
+  RegionSnapshot? region,
+  MvtSymbol symbol,
+  TileKey key,
+) {
+  if (region == null || !region.enabled) return true;
+  final ll = mvtTilePointToLatLng(
+    symbol.anchor,
+    z: key.z,
+    tileX: key.x,
+    tileY: key.y,
+    extent: 1,
+  );
+  return region.containsPoint(ll);
+}
+
 class _MvtPainter extends CustomPainter {
   _MvtPainter({
     required this.style,
@@ -1150,28 +1215,33 @@ class _MvtPainter extends CustomPainter {
 
     final clipSw = PerfMetrics.start();
     final clip = projector.clipCircle(state);
-    if (clip != null) {
+    final regionClip = _regionClip.pathFor(regionNotifier?.value, camera, size);
+    final clipped = clip != null || regionClip != null;
+    if (clipped) {
       canvas.save();
-      // `ui.Path` 没有 dispose()：native 内存只能等 GC finalizer。
-      // 圆不变时复用同一个 Path（自动旋转不改 center/radius），只有缩放/
-      // 视口变化才重建。
-      final center = Offset(clip.center.x, clip.center.y);
-      var clipPath = _cachedClipPath;
-      if (clipPath == null ||
-          _cachedClipCenter != center ||
-          _cachedClipRadius != clip.radius) {
-        clipPath = Path()
-          ..addOval(Rect.fromCircle(center: center, radius: clip.radius));
-        _cachedClipPath = clipPath;
-        _cachedClipCenter = center;
-        _cachedClipRadius = clip.radius;
-        ResourceLedger.created(
-          ResourceKind.path,
-          'mvt.clipCircle',
-          clipPath,
-        );
+      if (clip != null) {
+        // `ui.Path` 没有 dispose()：native 内存只能等 GC finalizer。
+        // 圆不变时复用同一个 Path（自动旋转不改 center/radius），只有缩放/
+        // 视口变化才重建。
+        final center = Offset(clip.center.x, clip.center.y);
+        var clipPath = _cachedClipPath;
+        if (clipPath == null ||
+            _cachedClipCenter != center ||
+            _cachedClipRadius != clip.radius) {
+          clipPath = Path()
+            ..addOval(Rect.fromCircle(center: center, radius: clip.radius));
+          _cachedClipPath = clipPath;
+          _cachedClipCenter = center;
+          _cachedClipRadius = clip.radius;
+          ResourceLedger.created(
+            ResourceKind.path,
+            'mvt.clipCircle',
+            clipPath,
+          );
+        }
+        canvas.clipPath(clipPath);
       }
-      canvas.clipPath(clipPath);
+      if (regionClip != null) canvas.clipPath(regionClip);
     }
     PerfMetrics.recordProbePaint('mvt.clip', clipSw);
 
@@ -1240,7 +1310,7 @@ class _MvtPainter extends CustomPainter {
       }
     }
 
-    if (clip != null) canvas.restore();
+    if (clipped) canvas.restore();
 
     for (final layer in symbolLayers) {
       final sw = PerfMetrics.start();
@@ -1367,6 +1437,7 @@ class _MvtPainter extends CustomPainter {
     final outlines = <(int, int), Path>{};
     final order = <(int, int)>[];
 
+    final region = regionNotifier?.value;
     for (final key in drawTiles) {
       final tile = decoded[key];
       final buckets = tile?.fills[sourceLayer];
@@ -1377,6 +1448,7 @@ class _MvtPainter extends CustomPainter {
 
       for (var i = 0; i < buckets.length; i++) {
         final polygon = buckets[i];
+        if (!_mvtRegionAllowsFill(region, polygon, key)) continue;
         final int fillArgb;
         final int outlineArgb;
         if (colorConstant) {
@@ -1536,6 +1608,9 @@ class _MvtPainter extends CustomPainter {
       for (final symbol
           in decodedTile.symbolsFor(sourceLayer, placement: placement)) {
         if (!layer.matches(symbol.properties, camera.zoom)) continue;
+        if (!_mvtRegionAllowsSymbol(regionNotifier?.value, symbol, key)) {
+          continue;
+        }
         final anchor = mapping.project(symbol.anchor);
         if (anchor == null) continue; // behind the globe
         final ctx = ExpressionContext(
@@ -1575,6 +1650,7 @@ class _MvtPainter extends CustomPainter {
     List<TileKey> drawTiles,
   ) {
     final ctx = ExpressionContext(zoom: camera.zoom);
+    final region = regionNotifier?.value;
     final cap = _strokeCap(layer.string('line-cap', ctx));
     final join = _strokeJoin(layer.string('line-join', ctx));
 
@@ -1617,6 +1693,7 @@ class _MvtPainter extends CustomPainter {
         if (mapping == null) continue;
         for (final line in buckets) {
           if (!layer.matches(line.properties, camera.zoom)) continue;
+          if (!_mvtRegionAllowsLine(region, line, key)) continue;
           any = _addPolyline(path, line, mapping, patternPx) || any;
         }
       }
@@ -1646,6 +1723,7 @@ class _MvtPainter extends CustomPainter {
       if (mapping == null) continue;
       for (final line in buckets) {
         if (!layer.matches(line.properties, camera.zoom)) continue;
+        if (!_mvtRegionAllowsLine(region, line, key)) continue;
         final fctx = ExpressionContext(
           zoom: camera.zoom,
           properties: line.properties,
@@ -1791,6 +1869,7 @@ class _MvtPainter extends CustomPainter {
   ) {
     lineBatcher.clear();
     final batch = lineBatcher[argb];
+    final region = regionNotifier?.value;
     var count = 0;
     for (final key in drawTiles) {
       final buckets = decoded[key]?.lines[sourceLayer];
@@ -1799,6 +1878,7 @@ class _MvtPainter extends CustomPainter {
       if (mapping == null) continue;
       for (final line in buckets) {
         if (!layer.matches(line.properties, camera.zoom)) continue;
+        if (!_mvtRegionAllowsLine(region, line, key)) continue;
         if (!_appendLineQuad(
             batch, line.points, line.unitXYZ, mapping, width * 0.5)) {
           lineBatcher.clear();
