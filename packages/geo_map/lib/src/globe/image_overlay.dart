@@ -65,6 +65,7 @@ void paintImageOverlay(
   // （帧提交之前 dispose 有野指针风险）。不传则立即释放——至少不漏。
   void Function(ui.Vertices)? deferVertices,
   void Function(ui.ImageShader)? deferShader,
+  ui.Path? regionClip,
 }) {
   if (size.isEmpty) return;
 
@@ -120,6 +121,10 @@ void paintImageOverlay(
       worldSize: worldSize,
       viewportWidth: size.width,
     );
+    if (regionClip != null) {
+      canvas.save();
+      canvas.clipPath(regionClip);
+    }
     for (var k = k0; k <= k1; k++) {
       canvas.drawImageRect(
         image,
@@ -128,6 +133,7 @@ void paintImageOverlay(
         paint,
       );
     }
+    if (regionClip != null) canvas.restore();
     return;
   }
 
@@ -231,6 +237,7 @@ void paintImageOverlay(
     clipPath,
   );
   canvas.clipPath(clipPath);
+  if (regionClip != null) canvas.clipPath(regionClip);
   canvas.drawVertices(vertices, ui.BlendMode.srcOver, paint);
   canvas.restore();
 

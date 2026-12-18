@@ -21,6 +21,7 @@ import 'package:geo_map_core/geo_map_core.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../camera/geo_map_controller.dart';
+import '../region/region_controller.dart';
 import '../widget/geo_popup_binding.dart';
 import 'geo_pick_projection.dart';
 import 'geo_query_hit.dart';
@@ -43,6 +44,16 @@ class GeoFeatureRegistry extends ChangeNotifier {
   /// Map and defeat `shouldRepaint`'s identity short-circuit.
   Map<String, List<GeoJsonFeature>> _sourcesView =
       const <String, List<GeoJsonFeature>>{};
+
+  /// Optional region bindings so hit-testing mirrors what the painter draws.
+  RegionController? _regionController;
+
+  /// Attach the per-map region controller. This only affects queries; painters
+  /// subscribe to their own `ValueNotifier<RegionSnapshot>`.
+  void attachRegionController(RegionController? controller) {
+    if (identical(_regionController, controller)) return;
+    _regionController = controller;
+  }
 
   int _revision = 0;
 
@@ -139,7 +150,13 @@ class GeoFeatureRegistry extends ChangeNotifier {
     final features = <QueryFeature>[];
     for (final source in _sources.values) {
       if (!source.visible) continue;
+      final region = _regionController?.snapshotForSource(source.sourceId);
       for (final feature in source.features) {
+        if (region != null &&
+            region.enabled &&
+            !region.intersectsGeometry(feature.geometry)) {
+          continue;
+        }
         features.add(
           QueryFeature(
             feature: feature,

@@ -29,6 +29,7 @@ import '../camera/camera_animation.dart'
 import '../camera/camera_animator.dart';
 import '../camera/geo_map_controller.dart';
 import '../query/geo_feature_registry.dart';
+import '../region/region_controller.dart';
 import '../style/style_controller.dart';
 import '../vendor/flutter_map_camera/flutter_map_camera.dart' show LatLngBounds;
 import 'geo_popup_binding.dart';
@@ -51,7 +52,10 @@ class MapHandle {
     required this.style,
     required this.features,
     this.popups,
-  });
+    this.regions,
+  }) {
+    if (regions != null) features.attachRegionController(regions);
+  }
 
   /// Camera / projection mode / gestures.
   final GeoMapController camera;
@@ -66,6 +70,10 @@ class MapHandle {
 
   /// Optional popup arbiter for `map.on('click', layerId, handler)`.
   final GeoPopupController? popups;
+
+  /// Optional per-map region state. When supplied, feature queries are
+  /// filtered by the same region bindings used by the render layers.
+  final RegionController? regions;
 
   late final CameraAnimator _animator = CameraAnimator(camera);
 

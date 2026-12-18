@@ -48,6 +48,7 @@ import 'mvt_tile_store.dart';
 import '../globe/tile_source.dart' show HttpTileSource;
 import '../vendor/flutter_map_camera/flutter_map_camera.dart';
 import '../globe/image_overlay.dart' show ImageSource, paintImageOverlay;
+import '../region/region_clip.dart' show RegionClipCache;
 import 'sprite_atlas.dart';
 import 'style_controller.dart';
 import 'symbol_painter.dart';
@@ -145,6 +146,7 @@ class MvtVectorLayer extends StatefulWidget {
     this.onDiagnostics,
     this.onFeaturesChanged,
     this.sourceLayer,
+    this.regionNotifier,
   }) : assert(style != null || controller != null,
             'provide either style or controller');
 
@@ -195,6 +197,11 @@ class MvtVectorLayer extends StatefulWidget {
   /// [onFeaturesChanged] 查询的目标 source-layer 名（MVT 里的 `layer.name`，
   /// 如 `'airwayRoutes'`）。未提供 [onFeaturesChanged] 时本字段无意义。
   final String? sourceLayer;
+
+  /// Optional region notifier. Tile selection is restricted to tiles whose
+  /// geographic bounds intersect the region bbox; precise per-feature clipping
+  /// remains a raster/GeoJSON-level capability.
+  final ValueNotifier<RegionSnapshot>? regionNotifier;
 
   @override
   State<MvtVectorLayer> createState() => _MvtVectorLayerState();
@@ -582,9 +589,33 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
       sourceMinZoom: widget.source.minZoom,
       sourceMaxZoom: widget.source.maxZoom,
     );
+    // Region ROI: keep only tiles whose geographic bbox intersects the region.
+    // This runs *after* the viewport selection cache, so the cache key stays
+    // camera-only; a region change simply re-filters the same selection.
+    var visibleTiles = selection.tiles;
+    final region = widget.regionNotifier?.value;
+    if (region != null && region.enabled) {
+      final grid = TileGrid.of(widget.source.scheme, selection.dataZoom);
+      visibleTiles = selection.tiles.where((key) {
+        final tileBounds = GeoBounds(
+          south: grid.south(key.y),
+          west: grid.west(key.x),
+          north: grid.north(key.y),
+          east: grid.east(key.x),
+        );
+        return region.intersectsBounds(tileBounds);
+      }).toList(growable: false);
+    }
+    final effectiveSelection = TileSelection(
+      desiredZ: selection.desiredZ,
+      dataZoom: selection.dataZoom,
+      renderZoom: selection.renderZoom,
+      tiles: visibleTiles,
+    );
+
     _visibleNow
       ..clear()
-      ..addAll(selection.tiles);
+      ..addAll(effectiveSelection.tiles);
     // 快速旋转/拖动时，队列里堆的多是"已经转过去"的瓦片。不丢的话它们把
     // worker 占满，前缘真正需要的瓦片排在后面——表现就是"转到哪儿，哪儿半天
     // 才补上"。保留：当前视野内 + 补洞用的祖先。
@@ -595,13 +626,13 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
             _fallback.contains(TileKey(z, x, y)),
       );
     }
-    _requestTiles(selection.tiles, camera, selection.dataZoom);
+    _requestTiles(effectiveSelection.tiles, camera, effectiveSelection.dataZoom);
 
     // What this frame can actually draw. Resolving here (instead of inside the
     // painter) is what lets us answer the follow-up question: for the tiles with
     // nothing at all, should a coarser tile be fetched so the gap gets covered?
     final draw = resolveVectorDrawTiles(
-      visible: selection.tiles,
+      visible: effectiveSelection.tiles,
       isLoaded: _decoded.containsKey,
       isKnownEmpty: _knownEmpty.contains,
       sourceMinZoom: widget.source.minZoom,
@@ -627,17 +658,20 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
       _ensureTile(ancestor, priority: _kLowPriority);
     }
 
-    _reportDiagnostics(selection);
+    _reportDiagnostics(effectiveSelection);
     _pushFeatureHits(camera);
 
     // 性能报表的就绪度/缓存占用。不挂在 onDiagnostics 上：那个回调是可选的，
     // 而报表要能独立工作（示例里就不传回调）。
     if (PerfMetrics.enabled) {
       var ready = 0;
-      for (final key in selection.tiles) {
+      for (final key in effectiveSelection.tiles) {
         if (_decoded.containsKey(key)) ready++;
       }
-      PerfMetrics.recordTiles(ready: ready, total: selection.tiles.length);
+      PerfMetrics.recordTiles(
+        ready: ready,
+        total: effectiveSelection.tiles.length,
+      );
       PerfMetrics.recordCache(
         entries: _decoded.length,
         cap: widget.maxCachedTiles,
@@ -661,6 +695,7 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
               sourceMaxZoom: widget.source.maxZoom,
               scheme: widget.source.scheme,
               imageSources: imageSources,
+              regionNotifier: widget.regionNotifier,
               fillBatcher: _fillBatcher,
           lineBatcher: _lineBatcher,
             ),
@@ -991,9 +1026,10 @@ class _MvtPainter extends CustomPainter {
     required this.sourceMaxZoom,
     required this.scheme,
     required this.imageSources,
+    this.regionNotifier,
     required this.fillBatcher,
     required this.lineBatcher,
-  });
+  }) : super(repaint: regionNotifier);
 
   final StyleSpec style;
   final MapCamera camera;
@@ -1009,6 +1045,8 @@ class _MvtPainter extends CustomPainter {
   final int sourceMaxZoom;
   final TileSchemeKind scheme;
   final Map<String, ImageSource>? imageSources;
+  final ValueNotifier<RegionSnapshot>? regionNotifier;
+  final RegionClipCache _regionClip = RegionClipCache();
 
   /// 填充网格的顶点缓冲池（由 State 持有，跨帧复用，避免每帧重新分配）。
   final _FillMeshBatcher fillBatcher;
@@ -1239,6 +1277,7 @@ class _MvtPainter extends CustomPainter {
       deferVertices: (v) =>
           _pendingDispose.add((vertices: v, site: 'image_overlay.paint')),
       deferShader: _pendingShaders.add,
+      regionClip: _regionClip.pathFor(regionNotifier?.value, camera, size),
       camera: camera,
       image: img.image,
       bounds: img.bounds,
@@ -2104,5 +2143,6 @@ class _MvtPainter extends CustomPainter {
       // `notifyListeners`、**不** bump revision。若 camera 身份稳定，仅靠上面的
       // 比较不会触发重绘，导致新图片不出现。这里补上 imageSources 的身份比较
       // （每次注册都重建不可变 map），让控制器驱动的 raster 层及时刷新。
-      oldDelegate.imageSources != imageSources;
+      oldDelegate.imageSources != imageSources ||
+      oldDelegate.regionNotifier != regionNotifier;
 }

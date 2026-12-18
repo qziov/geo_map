@@ -12,9 +12,11 @@ library;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:geo_map_core/geo_map_core.dart' show RegionSnapshot;
 
 import '../vendor/flutter_map_camera/flutter_map_camera.dart'
     show LatLngBounds, MapCamera;
+import '../region/region_clip.dart' show RegionClipCache;
 import 'image_overlay.dart' show paintImageOverlay;
 
 class GlobeImageLayer extends StatefulWidget {
@@ -31,6 +33,7 @@ class GlobeImageLayer extends StatefulWidget {
     /// 等经纬度 / Plate-Carrée 投影的图层（卫星图、雷达拼图）不要开，
     /// 保持默认的线性纬度采样。
     this.mercatorSampling = false,
+    this.regionNotifier,
   });
 
   final ImageProvider image;
@@ -38,6 +41,9 @@ class GlobeImageLayer extends StatefulWidget {
   final double opacity;
   final int subdivisions;
   final bool mercatorSampling;
+
+  /// Optional region notifier; the painter subscribes through `repaint`.
+  final ValueNotifier<RegionSnapshot>? regionNotifier;
 
   @override
   State<GlobeImageLayer> createState() => _GlobeImageLayerState();
@@ -106,6 +112,7 @@ class _GlobeImageLayerState extends State<GlobeImageLayer> {
           opacity: widget.opacity,
           subdivisions: widget.subdivisions,
           mercatorSampling: widget.mercatorSampling,
+          regionNotifier: widget.regionNotifier,
         ),
       ),
     );
@@ -120,7 +127,8 @@ class _ImagePainter extends CustomPainter {
     required this.opacity,
     required this.subdivisions,
     required this.mercatorSampling,
-  });
+    this.regionNotifier,
+  }) : super(repaint: regionNotifier);
 
   final MapCamera camera;
   final ui.Image image;
@@ -128,6 +136,8 @@ class _ImagePainter extends CustomPainter {
   final double opacity;
   final int subdivisions;
   final bool mercatorSampling;
+  final ValueNotifier<RegionSnapshot>? regionNotifier;
+  final RegionClipCache _regionClip = RegionClipCache();
 
   @override
   void paint(Canvas canvas, Size size) => paintImageOverlay(
@@ -139,6 +149,7 @@ class _ImagePainter extends CustomPainter {
         opacity: opacity,
         mercatorSampling: mercatorSampling,
         subdivisions: subdivisions,
+        regionClip: _regionClip.pathFor(regionNotifier?.value, camera, size),
       );
 
   @override
@@ -148,5 +159,6 @@ class _ImagePainter extends CustomPainter {
       oldDelegate.bounds != bounds ||
       oldDelegate.opacity != opacity ||
       oldDelegate.subdivisions != subdivisions ||
-      oldDelegate.mercatorSampling != mercatorSampling;
+      oldDelegate.mercatorSampling != mercatorSampling ||
+      oldDelegate.regionNotifier != regionNotifier;
 }

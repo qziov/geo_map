@@ -225,6 +225,9 @@ class _TileLayerState extends State<TileLayer>
           size: Size(camera.size.x, camera.size.y),
           painter: _TilePainter(
             engine: engine,
+            // A foreign engine is owned by its caller: don't leave a retry
+            // Timer pending on an object this layer must not dispose.
+            scheduleRetry: widget.engine == null,
             mode: widget.mode,
             camera: camera,
             meshBuilder: _meshBuilder,
@@ -264,6 +267,7 @@ class _TileLayerState extends State<TileLayer>
 class _TilePainter extends CustomPainter {
   _TilePainter({
     required this.engine,
+    required this.scheduleRetry,
     required this.mode,
     required this.camera,
     required this.meshBuilder,
@@ -272,6 +276,7 @@ class _TilePainter extends CustomPainter {
   });
 
   final TileEngine engine;
+  final bool scheduleRetry;
   final TileLayerMode mode;
   final MapCamera camera;
   final TileMeshBuilder meshBuilder;
@@ -531,7 +536,7 @@ class _TilePainter extends CustomPainter {
 
     // 本帧仍有缺失瓦片 → 安排一次退避重绘自愈：冷启动时源可能还没就绪，
     // 首批请求失败后若不主动触发重绘，就要等用户拖动才会再请求（黑屏）。
-    engine.scheduleRetryIfNeeded(hasMissing: missed > 0);
+    if (scheduleRetry) engine.scheduleRetryIfNeeded(hasMissing: missed > 0);
 
     GeoDiagnostics.frame(
       '[geo_map:frame] mode=${mode.name} dataZ=$dataZoom '
@@ -551,6 +556,7 @@ class _TilePainter extends CustomPainter {
   bool shouldRepaint(covariant _TilePainter oldDelegate) =>
       oldDelegate.camera != camera ||
       oldDelegate.engine != engine ||
+      oldDelegate.scheduleRetry != scheduleRetry ||
       oldDelegate.mode != mode ||
       oldDelegate.fadeClock != fadeClock;
 }

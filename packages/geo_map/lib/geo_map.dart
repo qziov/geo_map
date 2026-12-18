@@ -35,6 +35,7 @@ export 'package:geo_map_core/geo_map_core.dart'
         StyleLayer,
         StyleColor,
         PropertyValue,
+        GeoBounds,
         Expr,
         ExpressionContext,
         FeatureStateExpr,
@@ -80,7 +81,13 @@ export 'package:geo_map_core/geo_map_core.dart'
         ringSignedArea,
         normalizeRingWinding,
         unwrapLongitudes,
-        splitRingAtSeam;
+        splitRingAtSeam,
+        RegionInput,
+        RegionSnapshot,
+        prepareRegionInput,
+        geometryBounds;
+export 'src/region/region_controller.dart';
+export 'src/region/region_clip.dart';
 export 'src/style/style_controller.dart';
 export 'src/style/sprite_atlas.dart';
 export 'src/style/style_vector_layer.dart';
