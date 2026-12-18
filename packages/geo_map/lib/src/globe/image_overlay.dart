@@ -175,25 +175,38 @@ void paintImageOverlay(
       final lng = west + (east - west) * fx;
       final index = j * (n + 1) + i;
 
-      final v = _view(lng * math.pi / 180, lat * math.pi / 180, lat0, lng0);
-      depths[index] = v.$3;
-      var vx = v.$1;
-      var vy = v.$2;
-      if (v.$3 <= _eps) {
-        allFront = false;
-        final len = math.sqrt(vx * vx + vy * vy);
-        if (len < 1e-6) {
-          vx = 0;
-          vy = 0;
-        } else {
-          vx /= len;
-          vy /= len;
-        }
-      } else {
+      if (flat) {
+        // 2D + non-Mercator image (Plate-Carrée radar / satellite): keep the
+        // image's linear-latitude sampling but project every vertex with the
+        // flat projector. Falling through to `_view` would render it with the
+        // orthographic globe projection even though the camera is 2D.
+        final p = camera.project(LatLng(lat, lng));
+        positions[index * 2] = p.x;
+        positions[index * 2 + 1] = p.y;
+        depths[index] = 1;
         anyFront = true;
+      } else {
+        final v =
+            _view(lng * math.pi / 180, lat * math.pi / 180, lat0, lng0);
+        depths[index] = v.$3;
+        var vx = v.$1;
+        var vy = v.$2;
+        if (v.$3 <= _eps) {
+          allFront = false;
+          final len = math.sqrt(vx * vx + vy * vy);
+          if (len < 1e-6) {
+            vx = 0;
+            vy = 0;
+          } else {
+            vx /= len;
+            vy /= len;
+          }
+        } else {
+          anyFront = true;
+        }
+        positions[index * 2] = center.dx + vx * radius;
+        positions[index * 2 + 1] = center.dy - vy * radius;
       }
-      positions[index * 2] = center.dx + vx * radius;
-      positions[index * 2 + 1] = center.dy - vy * radius;
       uvs[index * 2] = fx * imageWidth;
       uvs[index * 2 + 1] = fy * imageHeight;
     }
@@ -227,16 +240,22 @@ void paintImageOverlay(
     ..shader = shader;
 
   canvas.save();
-  // `ui.Path` 没有 dispose()：native 内存只能等 GC finalizer。
-  // 只建一个 Path，既用于裁剪也用于账本观测（不要重复分配）。
-  final clipPath = ui.Path()
-    ..addOval(ui.Rect.fromCircle(center: center, radius: radius));
-  ResourceLedger.created(
-    ResourceKind.path,
-    'image_overlay.clipCircle',
-    clipPath,
-  );
-  canvas.clipPath(clipPath);
+  if (flat) {
+    // Flat mesh positions are already in viewport coordinates; just keep the
+    // canvas bounded (plus optional region clip) instead of the globe disc.
+    canvas.clipRect(ui.Offset.zero & size);
+  } else {
+    // `ui.Path` 没有 dispose()：native 内存只能等 GC finalizer。
+    // 只建一个 Path，既用于裁剪也用于账本观测（不要重复分配）。
+    final clipPath = ui.Path()
+      ..addOval(ui.Rect.fromCircle(center: center, radius: radius));
+    ResourceLedger.created(
+      ResourceKind.path,
+      'image_overlay.clipCircle',
+      clipPath,
+    );
+    canvas.clipPath(clipPath);
+  }
   if (regionClip != null) canvas.clipPath(regionClip);
   canvas.drawVertices(vertices, ui.BlendMode.srcOver, paint);
   canvas.restore();

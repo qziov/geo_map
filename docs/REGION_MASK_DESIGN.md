@@ -347,6 +347,8 @@ StyleVectorLayer(
 - 修复：`TileLayer` 向 painter 传 `scheduleRetry: widget.engine == null`，只有图层自持引擎时才安排自愈重绘；外部引擎由宿主负责生命周期。
 - 复验：`geo_map` 全量测试 206 passed。
 
+另修复栅格投影问题：`paintImageOverlay` 原先快路径条件为 `flat && mercatorSampling`，等经纬度/雷达图（`mercator-sampling: false`）在 2D 下会落入球面 `_view` 网格，看起来仍按 3D 屏幕坐标渲染。现改为 Flat 非 Mercator 走 `camera.project` 的平面网格 + 视口裁剪；新增 `raster_layer_test` 回归用例（geo_map 全量 207 passed）。
+
 ### 11.5 已知限制 / 后续项
 
 1. **MVT 只做瓦片 bbox ROI**：未做 MVT 要素级地理精筛（要素在 tile 坐标系，需引入 tile→LatLng 的逐要素反算）。GeoJSON 矢量已做点精确、面/线保守筛选。
