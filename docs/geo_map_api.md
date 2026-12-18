@@ -35,6 +35,7 @@
   - [10.3 绑定式弹窗（推荐）](#103-绑定式弹窗推荐)
   - [10.4 九宫格锚点](#104-九宫格锚点)
   - [10.5 约束与踩坑](#105-约束与踩坑)
+- [11. 地理范围掩膜 / 区域过滤](#11-地理范围掩膜--区域过滤)
 
 ---
 
@@ -620,6 +621,15 @@ GlobeImageLayer(
 );
 ```
 
+> **投影与采样说明**：`GlobeImageLayer.mercatorSampling` 与 style `raster` 图层的
+> `paint['mercator-sampling']` 都必须按图像自身的投影设置。
+> - Web Mercator 图像（例如 WAFS 全球 PNG）：设为 `true`，UV 的 v 按 Mercator 采样。
+> - 等经纬度 / Plate-Carrée 图像（例如雷达拼图、QREF）：保持 `false`，UV 的 v 按线性纬度采样。
+>
+> 2D 平面下，Mercator 图像走 `drawImageRect` 仿射快路径；非 Mercator 图像走
+> **平面投影网格**（逐顶点 `camera.project` + 视口/区域裁剪），不会再落入球面投影。
+> 3D 球面下两种图像都走球面细分网格。
+
 ### G. MVT 矢量瓦片
 
 ```dart
@@ -1065,6 +1075,75 @@ popup.handleTap(
 6. **`builder` 只拿冠军 hit**：要"一张卡列出全部重叠"就自己用同一锚点再查一次
    （点击点即 `popup.geoPopup.anchor`）。
 7. **`show` 幂等**：锚点相等不重复 `notifyListeners()`。
+
+---
+
+## 11. 地理范围掩膜 / 区域过滤
+
+运行时按地理范围筛选矢量要素、裁剪栅格图像。区域状态由 `RegionController` 持有，渲染层通过 `regionNotifier` 主动订阅（`CustomPainter.repaint`），不做反向 widget 写入。
+
+```dart
+final regions = RegionController();
+
+// 轻量区域：直接发布
+regions.setRegion(
+  'route',
+  input: RegionInput(
+    bounds: const GeoBounds(south: 18, west: 104, north: 42, east: 128),
+    rings: [routeRing],
+  ),
+);
+
+// 重区域（顶点很多）：compute isolate 预处理；过期结果自动丢弃
+await regions.setRegionAsync('route', input: heavyRingInput);
+
+// 查询与绘制使用同一 sourceId → regionKey 绑定
+regions.bindSource('weather', 'route');
+
+// 渲染层接入（StyleVectorLayer / MvtVectorLayer / GlobeImageLayer 均支持）
+StyleVectorLayer(
+  controller: style,
+  features: const [],
+  registry: registry,
+  regionNotifier: regions['route'],
+);
+```
+
+### 11.1 核心 API
+
+| API | 说明 |
+| --- | --- |
+| `RegionController` | 每地图实例一个；内部 `key → ValueNotifier<RegionSnapshot>`，每 key 独立 `revision` |
+| `RegionInput(bounds, rings)` | 输入：bbox + 可选 GeoJSON 风格 rings；`rings` 为空时只做 bbox 判定 |
+| `RegionSnapshot` | 不可变快照：`enabled`、`bounds`、`rings`、`revision`；提供 `containsPoint` / `intersectsBounds` / `intersectsGeometry` |
+| `setRegion` / `setRegionAsync` | 同步 / isolate 异步发布；相同输入不重复通知 |
+| `setEnabled(key, bool)` | 开关某个区域；关闭后该区域绑定的图层恢复显示全部 |
+| `bindSource(sourceId, regionKey)` | 让 `GeoFeatureRegistry` / `MapHandle.queryRenderedFeatures` 与绘制使用同一过滤 |
+| `RegionScope` / `RegionSelector` | 只给业务 UI（图例/状态条）读取快照；不用于绘制层 |
+| `RegionClipCache` | 将区域 rings 投影为屏幕 `Path`，Flat 处理世界副本、Globe 复用 `clipRingToHorizon` |
+| `MapHandle(regions: ...)` | 可选传入；`queryRenderedFeatures` 自动按绑定过滤 |
+
+### 11.2 各层策略
+
+- **GeoJSON / `StyleVectorLayer`**：bbox 粗筛 + 点精确 `pointInPolygon`；线/面按 bbox 保守保留（避免把穿越走廊的天气区误删）。
+- **`MvtVectorLayer`**：按区域 bbox 过滤可视瓦片（`TileSelector` 结果再过滤）；不做 MVT 要素级地理精筛。
+- **Raster / `StyleVectorLayer(type:'raster')` / `GlobeImageLayer`**：先与区域 bbox 相交，再用 `RegionClipCache` 的 `regionClip` 裁剪。
+- **符号层**：按区域过滤要素，不做像素级切边，避免出现半个标签。
+- **底图 `TileLayer`**：默认不接区域过滤；需要时显式接入。
+
+### 11.3 投影约束
+
+- **Flat**：Mercator 栅格走 `drawImageRect` 快路径；等经纬度栅格（`mercator-sampling: false`）走平面投影网格，区域 clip 为平面 `Path`。
+- **Globe**：区域 rings 经大圆加密 + `clipRingToHorizon` 投影，再与地球圆盘 clip 相交；不使用平面屏幕路径。
+- **跨 ±180°**：区域 bbox / ring 支持日界线；Flat 栅格的非 Mercator 网格当前仍只画单个世界副本，跨日界线铺开属后续项。
+
+### 11.4 约束与踩坑
+
+1. `regionNotifier` 用于绘制层；`RegionScope` 只包少量 UI，避免整棵子树 rebuild。
+2. 多区域使用不同 `regionKey`；一个 layer 只监听一个 key。
+3. 关闭掩膜用 `setEnabled(key, false)`，不要把区域改成空 polygon（空 polygon 表示“区域内无可见内容”）。
+4. 查询一致性靠 `bindSource`；只接 painter 不绑查询会出现“看不见但点得到”。
+5. Globe 像素级裁剪不是 Stencil / mask texture，极端跨地平线场景需视觉回归测试。
 
 ---
 
