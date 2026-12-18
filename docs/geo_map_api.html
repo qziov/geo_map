@@ -1052,7 +1052,7 @@ StyleVectorLayer(
 </table>
 <h3 id="112-各层策略">11.2 各层策略</h3>
 <ul>
-<li><strong>GeoJSON / <code>StyleVectorLayer</code></strong>：bbox 粗筛 + 点精确 <code>pointInPolygon</code>；线/面按 bbox 保守保留（避免把穿越走廊的天气区误删）。</li>
+<li><strong>GeoJSON / <code>StyleVectorLayer</code></strong>：bbox 粗筛 + 点精确 <code>pointInPolygon</code>；线/面按 bbox 保守保留（避免把穿越走廊的天气区误删）。要素多时改用 <code>GeoJsonLayer(preset: GeoJsonRenderPreset.fastLoad, regionNotifier: ...)</code>：解析放 <code>compute</code>，虚拟瓦片索引在 isolate 建，每帧只画可见瓦片。</li>
 <li><strong><code>MvtVectorLayer</code></strong>：按区域 bbox 过滤可视瓦片（<code>TileSelector</code> 结果再过滤）；不做 MVT 要素级地理精筛。</li>
 <li><strong>Raster / <code>StyleVectorLayer(type:'raster')</code> / <code>GlobeImageLayer</code></strong>：先与区域 bbox 相交，再用 <code>RegionClipCache</code> 的 <code>regionClip</code> 裁剪。</li>
 <li><strong>符号层</strong>：按区域过滤要素，不做像素级切边，避免出现半个标签。</li>
