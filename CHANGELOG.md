@@ -23,6 +23,20 @@
 文档：`docs/geo_map_api.md` 新增 §5.8（与 `GeoFeatureRegistry` 的分工对照表）。
 落地参照：app_client 航路图层（VOR/NDB 信息卡 + des 中点标注，zoom≥7 阈值）。
 
+### Added — `MbtilesTileSource.openFile`：直接打开已落盘的 MBTiles（2026-12-17）
+
+网络下载的 MBTiles（不经 asset 打包）之前没有入口：`open` 只接受 assetPath
+（会走 `MbtilesStore.fromAsset` 拷贝+比对）。新增 `openFile({id, path})`：
+
+- 直接 `MbtilesStore.openFile(path)` 只读打开，不做任何拷贝；文件不存在 /
+  非 SQLite / 无 `tiles` 表（table 或 view）→ 抛 `StateError`；
+- 真实层级解析（`tileLevels` 优先、`metadata` 兜底）抽成 `_fromStore`，
+  与 `open` 共用；`fetch` / `dispose` 语义完全一致；
+- 典型用法：下载完成校验（先 `openFile` 确认真能打开，再原子替换）+ 宿主
+  按文件路径直接挂载（app_client 航路图层下载更新）。
+
+文档：`docs/geo_map_api.md` §3.1 新增 `openFile` 小节。
+
 ### Fixed — TextPainter 缓存：浮点离散化 + LRU 扩容 + 命中率统计（2026-12-10）
 
 `_LabelCache` 的缓存 Key 直接拼接 `opacity`/`haloWidth` 原始 double——上游样式

@@ -76,7 +76,28 @@ class MbtilesTileSource implements GlobeRasterSource {
     if (store == null) {
       throw StateError('MBTiles asset not found: $assetPath');
     }
+    return _fromStore(id, store);
+  }
 
+  /// Open an already-on-disk MBTiles file (e.g. one downloaded from the
+  /// network), without copying any asset.
+  ///
+  /// Throws [StateError] when the file is missing or is not a valid MBTiles
+  /// (no `tiles` table/view). The caller owns the returned source and must
+  /// call [dispose] when done.
+  static Future<MbtilesTileSource> openFile({
+    required String id,
+    required String path,
+  }) async {
+    final store = MbtilesStore.openFile(path);
+    if (store == null) {
+      throw StateError('MBTiles file missing or invalid: $path');
+    }
+    return _fromStore(id, store);
+  }
+
+  /// Shared post-open step: resolve the zoom range from the actual tile levels.
+  static MbtilesTileSource _fromStore(String id, MbtilesStore store) {
     // Data truth first: `metadata` commonly claims a minzoom whose level has
     // zero tiles. Clamping to it makes every under-zoom request miss.
     final (minTile, maxTile) = store.tileLevels;

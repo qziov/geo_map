@@ -272,6 +272,22 @@ final source = await MbtilesTileSource.open(
 3. 读取真实的瓦片层级（zoom levels），供 `minZoom`/`maxZoom` 对齐；
 4. 对损坏文件做自愈（重建索引/重新拷贝）。
 
+#### 打开已落盘的 MBTiles：`MbtilesTileSource.openFile`
+
+网络下载到本地的 MBTiles（不经 asset 打包）用 `openFile`，直接以只读 sqlite
+打开给定路径，不做任何拷贝：
+
+```dart
+final source = await MbtilesTileSource.openFile(
+  id: 'airways-tiles',
+  path: '/data/user/0/.../documents/nav_data/airWayMessage_1734423000000.mbtiles',
+);
+```
+
+- 文件不存在 / 不是 SQLite / 没有 `tiles` 表（table 或 view）→ 抛 `StateError`；
+- 其余（真实层级解析、`fetch` 行为、`dispose` 语义）与 `open` 完全一致；
+- 典型用法：下载器的校验步骤（下载完成先 `openFile` 确认能打开，再原子替换）。
+
 > **Web 限制**：当前在 Web 平台下该方法为 stub，会直接抛出异常。Web 端请改用 `HttpTileSource` 或在线 XYZ 源。
 
 ### 3.2 `HttpTileSource`（在线 XYZ / WMTS）
