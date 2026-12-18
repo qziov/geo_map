@@ -109,6 +109,13 @@ class GeoMapController extends ChangeNotifier {
   /// 正处于用户手势中（含 fling 惯性延续）。start/end 事件只在 0↔1 边界发。
   int _interactionDepth = 0;
 
+  /// 是否正处于真实用户手势中（含 fling 惯性）。
+  ///
+  /// 与「相机发生了变化」是两件事：启动时的 `setViewport`、程序化 `moveTo`
+  /// 也会触发相机通知，但用户并没有在拖图。瓦片层的交互期降级（overzoom）
+  /// 必须用这个判据，否则冷启动首帧会被误判为交互态、只请求粗层级瓦片。
+  bool get isInGesture => _interactionDepth > 0;
+
   /// 本次手势中是否已经发过 `moveStart` / `zoomStart`（懒触发：只有相机真的
   /// 变化了才发 start，纯点击 onScaleStart 不会产生空生命周期）。
   bool _moveStartedInInteraction = false;

@@ -529,6 +529,10 @@ class _TilePainter extends CustomPainter {
     // ── Frame bookkeeping ───────────────────────────────────────────────────
     engine.commitFrame(frameDraws);
 
+    // 本帧仍有缺失瓦片 → 安排一次退避重绘自愈：冷启动时源可能还没就绪，
+    // 首批请求失败后若不主动触发重绘，就要等用户拖动才会再请求（黑屏）。
+    engine.scheduleRetryIfNeeded(hasMissing: missed > 0);
+
     GeoDiagnostics.frame(
       '[geo_map:frame] mode=${mode.name} dataZ=$dataZoom '
       'renderZ=$desiredZ visible=${selection.tiles.length} drawn=$drawn '

@@ -837,18 +837,71 @@ class TileEngine extends ChangeNotifier {
 
   bool get isInteracting => cameraInteracting;
 
+  /// 缺失瓦片自愈重绘的定时器与退避计数（见 [scheduleRetryIfNeeded]）。
+  Timer? _retryTimer;
+  int _retryAttempts = 0;
+  static const int _maxRetryAttempts = 6;
+
+  /// 本帧仍有缺失瓦片时调用：安排一次延时重绘，让图层重算可见集并重试。
+  ///
+  /// 瓦片请求只发生在 `TileLayer.paint` 里（缺 key → 入队 → 派发）。若首批
+  /// 请求全部失败——典型是冷启动时 mbtiles 还在拷贝/打开、栅格源尚未就绪——
+  /// 而相机此后不再变化，就**再没有任何东西触发 paint**：地图会一直黑着，
+  /// 直到用户拖动（拖动 = 相机变化 = 重绘）。这与 MapLibre「缺少瓦片时保持
+  /// triggerRepaint」同义，也是"冷启动黑屏、动一下就出来"的根因。
+  ///
+  /// 退避：200 → 400 → 800 → 1600 → 1600 → 1600 ms，最多 6 次；某帧不再
+  /// 缺瓦片即复位。上限保证源真 404 时不会无限重绘。
+  void scheduleRetryIfNeeded({required bool hasMissing}) {
+    if (_disposed) return;
+    if (!hasMissing) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _retryAttempts = 0;
+      return;
+    }
+    if (_retryTimer != null || _retryAttempts >= _maxRetryAttempts) return;
+    _retryAttempts++;
+    final ms = 200 * (1 << (_retryAttempts - 1)).clamp(1, 8);
+    _retryTimer = Timer(Duration(milliseconds: ms), () {
+      _retryTimer = null;
+      if (_disposed) return;
+      notifyListeners();
+    });
+  }
+
   /// Note a camera interaction (used for the request debounce).
   void noteCameraChange({required bool interacting}) {
     final now = DateTime.now().millisecondsSinceEpoch;
     _scheduler.noteCameraChange(now, interacting: interacting);
-    if (!interacting || _disposed) return;
+    if (_disposed) return;
+
+    if (!interacting) {
+      // 手势明确结束：立即解除交互态并让图层按常规层级重算可见集。
+      _requestDebounceTimer?.cancel();
+      _requestDebounceTimer = null;
+      if (cameraInteracting) {
+        cameraInteracting = false;
+        notifyListeners();
+      }
+      _pump(force: true);
+      return;
+    }
+
     cameraInteracting = true;
     _requestDebounceTimer?.cancel();
     _requestDebounceTimer = Timer(
       Duration(milliseconds: _scheduler.debounceMillis),
       () {
         cameraInteracting = false;
-        if (!_disposed) _pump(force: true);
+        if (_disposed) return;
+        // ⚠️ 必须先 notifyListeners 再 _pump：paint 里才知道已恢复常规层级，
+        // 进而重算可见瓦片并重新请求。只 _pump 已入队的瓦片不够——交互期
+        // 请求的是**粗一级**的瓦片，它们在源里可能根本不存在（首屏全黑的成因：
+        // 启动首帧尺寸为空 → 首个有效 paint 已在交互态 → 只请求粗层级 →
+        // 定时器恢复后没有任何东西触发重绘 → 正确层级永不请求，直到用户拖动）。
+        notifyListeners();
+        _pump(force: true);
       },
     );
   }
@@ -874,6 +927,7 @@ class TileEngine extends ChangeNotifier {
     _disposed = true;
     cameraInteracting = false;
     _requestDebounceTimer?.cancel();
+    _retryTimer?.cancel();
     _scheduler.clearQueue();
     for (final image in _images.values) {
       image.dispose();

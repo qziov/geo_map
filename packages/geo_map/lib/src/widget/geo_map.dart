@@ -170,10 +170,15 @@ class _GeoMapState extends State<GeoMap>
     }
   }
 
-  /// 每次相机变化都告诉瓦片引擎「正在交互」：请求照常入队，
-  /// 但派发要等手势停下 120ms 后再统一放行（TileScheduler 的设计意图）。
+  /// 相机变化时告诉瓦片引擎「正在交互」——但**只在真实手势事务内**。
+  ///
+  /// 相机变化 ≠ 用户手势：启动时的 `setViewport`、程序化 move、图层换源都会
+  /// 触发相机通知，若一律标成交互态，冷启动首帧就会按"粗一级"选瓦片 →
+  /// 源里没有该层级 → 全黑，且之后没有相机变化就再也不会重算。
+  /// 判据用 [GeoMapController.isInGesture]（手势事务深度 > 0，含 fling 惯性）。
   void _noteCameraChange() {
-    if (mounted) _engine.noteCameraChange(interacting: true);
+    if (!mounted || !_controller.isInGesture) return;
+    _engine.noteCameraChange(interacting: true);
   }
 
   /// 按 `dt` 推进角度。第一帧只记时间（`dt` 未知），避免一次跳一大步。
