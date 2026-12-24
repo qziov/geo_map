@@ -4,6 +4,8 @@
 /// frame paid O(N·log N) spherical projections just to order N tiles. These
 /// tests prove (a) the count is now exactly one projection per tile and
 /// (b) tiles still come out ordered by centre distance from the screen centre.
+library;
+
 import 'package:geo_map_core/geo_map_core.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:test/test.dart';

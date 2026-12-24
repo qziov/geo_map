@@ -10,6 +10,7 @@
 ## 目录
 
 - [0. 这是什么](#0-这是什么)
+  - [推荐主线：MapHandle（整张地图的单一出口）](#推荐主线maphandle整张地图的单一出口)
 - [1. 快速开始](#1-快速开始)
 - [2. GeoMapController](#2-geomapcontroller)
   - [2.4 语义化地图事件（MapLibre-style）](#24-语义化地图事件maplibre-style)
@@ -57,6 +58,79 @@
 - 二者复用同一套瓦片引擎与缓存，所以离线底图、HTTP 源在两种视图下都能直接复用。
 
 **重要约束**：不要用 `GeoMapController.setMode()` 直接切换视图。正确的切换入口是状态层的 `mapUseGlobeProvider`（见 [第 9 章](#9-与-app_client-的落地对照)），由它驱动 delegate 替换。直接调 `setMode` 会绕过状态管理，导致 UI 与控制器状态不一致。
+
+---
+
+### 推荐主线：MapHandle（整张地图的单一出口）
+
+`MapHandle`（`package:geo_map/geo_map.dart` 导出，源码 `src/widget/map_handle.dart`）是
+**业务层与引擎交互的推荐入口**：一个对象聚合了相机、样式、要素、查询、弹窗、区域
+五个子系统，方法名对标 MapLibre 的 `map.*` / `map.style.*`。业务代码只需要 import、
+持有、`dispose` **这一个**对象，不必再分别引 `GeoMapController` / `GeoStyleController`
+/ `GeoFeatureRegistry` / `GeoPopupController`。
+
+> **详细用法见 [MAP_HANDLE_GUIDE.md](./MAP_HANDLE_GUIDE.md)**——以 MapHandle 为主线的
+> 逐章讲解（生命周期、相机/2D-3D、事件、样式、要素、查询、弹窗、区域、从分散式迁移的
+> 对照表、端到端可运行示例）。本节只给速查。
+
+```dart
+final map = MapHandle(
+  camera:   GeoMapController(useGlobe: true, initialCenter: const LatLng(35, 105), initialZoom: 3),
+  style:    GeoStyleController(StyleSpec.parse(styleJson)),
+  features: GeoFeatureRegistry(),
+  popups:   GeoPopupController(),   // 可选
+  regions:  RegionController(),     // 可选；给查询/绘制加同一套区域过滤
+);
+
+map.setCenter(const LatLng(30, 114));            // 相机：jumpTo / setCenter / setZoom
+await map.flyTo(center: const LatLng(35, 139));  //      / easeTo / flyTo / fitBounds
+map.style.setPaintProperty('land-fill', 'fill-color', '#15324a'); // 样式：map.style.*
+map.source('poi').setData(points, popup: ...);   // 要素：source(id).setData / updateData
+map.queryRenderedFeatures(latLng);               // 查询：点命中
+map.onTap('poi', GeoPopupBinding(...));          // 弹窗：onTap / offTap
+map.on(MapEventType.zoomEnd, (e) { /* ... */ }); // 事件：on / once（返回取消闭包）
+map.setGlobe(true);                              // 2D/3D：setGlobe / isGlobe
+
+// 生命周期：只需 dispose 这一个对象
+map.dispose();
+```
+
+**方法一览（对标 MapLibre）：**
+
+| 类别 | `MapHandle` 方法 | 透传到的子系统 | 对标 MapLibre |
+| --- | --- | --- | --- |
+| 相机 | `jumpTo` / `setCenter` / `setZoom` / `easeTo` / `flyTo` / `fitBounds` | `camera` | `map.jumpTo/easeTo/flyTo/fitBounds` |
+| 样式源 | `addSource` / `removeSource` | `style` | `map.addSource/removeSource` |
+| 要素数据 | `source(id)` / `setData` / `updateData` / `getData` / `removeFeatureSource` / `setFeatureState` / … | `features` | `map.getSource(id).setData / setFeatureState` |
+| 查询 | `queryRenderedFeatures(at, …)` | `features` | `map.queryRenderedFeatures` |
+| 弹窗 | `onTap` / `offTap` | `popups` | `map.on('click', layerId, …)` |
+| 语义事件 | `on(type, handler)` / `once(type, handler)` → 返回取消闭包 | `camera` | `map.on('zoomstart'\|'zoomend'\|…)` |
+| 2D/3D | `setGlobe(bool)` / `isGlobe` | `camera` | —（geo_map 专有） |
+
+> **两种 "source" 不要混**：`addSource`/`removeSource` 管**样式源定义**
+> （`StyleDocument.sources` 的 `{'type': …}` 声明）；`source(id).setData` 管**要素数据**
+> （`GeoFeatureRegistry`）。删除要素数据用 `removeFeatureSource`，因为 `removeSource`
+> 这个名字已被样式源占用。
+
+**与 `GeoStyleController` 主线的关系（重要）：**
+
+- `MapHandle` 是**整张地图**的中枢；`GeoStyleController` 只是其中**样式**这一个维度的中枢。
+  `map.style` 就是那个 `GeoStyleController`，二者能力完全等价、可互相替换。
+- 本扩展**纯增量**：`MapHandle` 既有方法签名一个都没动，新增的 `on` / `once` / `setGlobe` /
+  `isGlobe` 只是转发到已存在的 `camera` 子系统。因此**现有代码零影响**——继续用
+  `GeoMapController` / `GeoStyleController` 的旧写法照常运行（`app_client` 当前即此模式，
+  见 [第 9 章](#9-与-app_client-的落地对照)），新代码建议直接走 `MapHandle`。
+
+**两个边界（不在门面里）：**
+
+1. **视口内源要素查询**（`map.querySourceFeatures` 等价物）仍走
+   `MvtVectorLayer.onFeaturesChanged`（[§5.8](#58-视口内源要素查询querysourcefeatures-等价物)）。
+   它是**图层逐帧推送**的回调（数据来自 MVT 瓦片缓存），与本门面的**命令式**抽象不在
+   同一层面，故不并入。
+2. **2D/3D 切换**：`setGlobe` 直接驱动 `camera.setMode`，适用于**单地图、无多 View 状态
+   管理**的场景（示例、独立页）。在 `app_client` 这类用 Provider 管理多 View 的状态化场景，
+   仍应走 `mapUseGlobeProvider` 由状态驱动切换，避免 UI 与控制器脱节（见上方
+   「2D / 3D 的真相」约束）。
 
 ---
 

@@ -18,6 +18,7 @@ import '../gesture/globe_gesture_overlay.dart';
 import '../vendor/flutter_map_camera/flutter_map_camera.dart';
 import '../diagnostics/perf_probe.dart';
 import 'fps_overlay.dart';
+import 'map_handle.dart';
 import 'perf_overlay.dart';
 
 class GeoMapOptions {
@@ -95,17 +96,30 @@ class GeoMapOptions {
 /// `GeoMap` — the host widget. Children stack on top of the raster layer.
 class GeoMap extends StatefulWidget {
   const GeoMap({
-    required this.options,
+    this.options = const GeoMapOptions(),
     required this.source,
     this.controller,
+    this.handle,
     this.children = const [],
     this.onTap,
     super.key,
   });
 
+  /// 显示器配置。可选——全字段有默认值,`MapHandle` 模式下可整体省略(相机项
+  /// 被忽略,只剩外观/调试项)。
   final GeoMapOptions options;
   final GlobeRasterSource source;
+
+  /// 显式相机控制器。与 [handle] 二选一;同时传时以 [controller] 为准
+  /// (建议只传其一)。
   final GeoMapController? controller;
+
+  /// MapHandle 门面(推荐)。传了它,相机与 2D/3D 一律以 `handle.camera` 为
+  /// 唯一来源——[GeoMapOptions] 里的相机参数(initialCenter/zoom/minZoom/
+  /// maxZoom/useGlobe)被忽略,从而治好「双写」。[source] 仍必填(引擎输入,
+  /// 不进 handle)。
+  final MapHandle? handle;
+
   final List<Widget> children;
   final void Function(LatLng latLng)? onTap;
 
@@ -136,6 +150,7 @@ class _GeoMapState extends State<GeoMap>
 
   GeoMapController get _controller =>
       widget.controller ??
+      widget.handle?.camera ??
       (_internal ??= GeoMapController(
         useGlobe: widget.options.useGlobe,
         initialCenter: widget.options.initialCenter,
@@ -143,6 +158,15 @@ class _GeoMapState extends State<GeoMap>
         minZoom: widget.options.minZoom,
         maxZoom: widget.options.maxZoom,
       ));
+
+  /// 生效的 2D/3D 模式。
+  ///
+  /// 传了 [GeoMap.handle] 时,以 `handle.camera.isGlobe` 为唯一来源(由
+  /// `MapHandle.setGlobe` 驱动),`options.useGlobe` 被忽略——治好双写;否则
+  /// 回退 [GeoMapOptions.useGlobe](现状)。`setMode` 的 notifyListeners 会让
+  /// [ListenableBuilder] 重建,故此处实时取值即可,无需额外同步。
+  bool get _effectiveGlobe =>
+      widget.handle != null ? widget.handle!.camera.isGlobe : widget.options.useGlobe;
 
   @override
   void initState() {
@@ -213,7 +237,9 @@ class _GeoMapState extends State<GeoMap>
         maxZoom: widget.options.maxZoom,
       );
     }
-    if (widget.options.useGlobe != _globe) {
+    // 2D/3D 同步:仅「无 handle」时由 options 驱动(现状)。有 handle 时,2D/3D
+    // 以 handle.camera.isGlobe 为准(见 _effectiveGlobe),不在此覆盖。
+    if (widget.handle == null && widget.options.useGlobe != _globe) {
       setState(() {
         _globe = widget.options.useGlobe;
         _controller.setMode(_globe);
@@ -263,7 +289,7 @@ class _GeoMapState extends State<GeoMap>
                       child: TileLayer(
                         source: widget.source,
                         engine: _engine,
-                        mode: _globe
+                        mode: _effectiveGlobe
                             ? TileLayerMode.globe
                             : TileLayerMode.mercator,
                       ),

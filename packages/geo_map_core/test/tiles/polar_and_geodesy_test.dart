@@ -425,6 +425,7 @@ void main() {
       expect(c.longitude, inInclusiveRange(0, 10));
     });
   });
+  _registerBuildSpanCachedTests();
 }
 
 double _lng(double x, double y) => math.atan2(y, x) * 180 / math.pi;
@@ -479,7 +480,9 @@ PolarCapSpan? _bruteForceSpan(
   final span = math.max(360 - widestGap, 360 / lngSamples);
   if (span >= 360 - 360 / lngSamples) return const PolarCapSpan(-180, 360);
   return PolarCapSpan(start, span);
+}
 
+void _registerBuildSpanCachedTests() {
   group('PolarCapBuilder.buildSpanCached', () {
     test('same parameters return the identical mesh instance', () {
       PolarCapBuilder.clearMeshCache();
