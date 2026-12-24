@@ -31,6 +31,7 @@ import 'package:geo_map_core/geo_map_core.dart';
 
 import '../globe/image_overlay.dart' show ImageSource;
 import 'geojson_tile_source.dart';
+import '../region/region_policy.dart' show RegionPolicy;
 import 'mvt_vector_layer.dart';
 import 'sprite_atlas.dart';
 import 'style_controller.dart';
@@ -75,6 +76,8 @@ class GeoJsonLayer extends StatefulWidget {
     this.placeholder,
     this.onDiagnostics,
     this.onSourceReady,
+    this.regionNotifier,
+    this.regionPolicy = RegionPolicy.standard,
   }) : assert(style != null || controller != null,
             'provide either style or controller');
 
@@ -114,6 +117,13 @@ class GeoJsonLayer extends StatefulWidget {
 
   /// 索引就绪：可以拿 `source.index` 读要素数/顶点数/节点数，或统计耗时。
   final ValueChanged<GeoJsonTileSource>? onSourceReady;
+
+  /// Optional region filter forwarded to the active renderer
+  /// (`StyleVectorLayer` or `MvtVectorLayer`).
+  final ValueNotifier<RegionSnapshot>? regionNotifier;
+
+  /// Per-layer region semantics forwarded with [regionNotifier].
+  final RegionPolicy regionPolicy;
 
   @override
   State<GeoJsonLayer> createState() => _GeoJsonLayerState();
@@ -187,6 +197,8 @@ class _GeoJsonLayerState extends State<GeoJsonLayer> {
         opacity: widget.opacity,
         sprite: widget.sprite,
         imageSources: widget.imageSources,
+        regionNotifier: widget.regionNotifier,
+        regionPolicy: widget.regionPolicy,
       );
     }
 
@@ -209,6 +221,8 @@ class _GeoJsonLayerState extends State<GeoJsonLayer> {
       maxCachedTiles: widget.maxCachedTiles,
       sprite: widget.sprite,
       imageSources: widget.imageSources,
+      regionNotifier: widget.regionNotifier,
+      regionPolicy: widget.regionPolicy,
       onDiagnostics: widget.onDiagnostics,
     );
   }

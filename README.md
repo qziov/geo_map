@@ -81,6 +81,7 @@ GeoMap(
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) — 分层与数据流
 - [MAPLIBRE_ALIGNMENT.md](docs/MAPLIBRE_ALIGNMENT.md) — 与 MapLibre 的接口对齐表与演进路线
 - [geo_map_api.md](docs/geo_map_api.md) — 中文 API 手册（用法、图层、样式、要素查询）
+- [MAP_HANDLE_GUIDE.md](docs/MAP_HANDLE_GUIDE.md) — **MapHandle 主线**用法指南（业务层只持一个 `MapHandle`，相机/样式/要素/查询/弹窗/事件/2D-3D 全从它进出）
 - API 文档（中文入口）：[qziov.github.io/geo_map](https://qziov.github.io/geo_map/)（CI 自动发布，见 `.github/workflows/docs.yml`；API 参考正文与界面为英文）
 
 ## 路线图

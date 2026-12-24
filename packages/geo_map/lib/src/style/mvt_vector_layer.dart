@@ -48,6 +48,8 @@ import 'mvt_tile_store.dart';
 import '../globe/tile_source.dart' show HttpTileSource;
 import '../vendor/flutter_map_camera/flutter_map_camera.dart';
 import '../globe/image_overlay.dart' show ImageSource, paintImageOverlay;
+import '../region/region_clip.dart' show RegionClipCache;
+import '../region/region_policy.dart' show RegionFeatureTest, RegionPolicy;
 import 'sprite_atlas.dart';
 import 'style_controller.dart';
 import 'symbol_painter.dart';
@@ -145,6 +147,8 @@ class MvtVectorLayer extends StatefulWidget {
     this.onDiagnostics,
     this.onFeaturesChanged,
     this.sourceLayer,
+    this.regionNotifier,
+    this.regionPolicy = RegionPolicy.standard,
   }) : assert(style != null || controller != null,
             'provide either style or controller');
 
@@ -195,6 +199,14 @@ class MvtVectorLayer extends StatefulWidget {
   /// [onFeaturesChanged] 查询的目标 source-layer 名（MVT 里的 `layer.name`，
   /// 如 `'airwayRoutes'`）。未提供 [onFeaturesChanged] 时本字段无意义。
   final String? sourceLayer;
+
+  /// Optional region notifier. Tile selection is restricted to tiles whose
+  /// geographic bounds intersect the region bbox; precise per-feature clipping
+  /// remains a raster/GeoJSON-level capability.
+  final ValueNotifier<RegionSnapshot>? regionNotifier;
+
+  /// Per-layer region semantics (see [RegionPolicy]).
+  final RegionPolicy regionPolicy;
 
   @override
   State<MvtVectorLayer> createState() => _MvtVectorLayerState();
@@ -582,9 +594,33 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
       sourceMinZoom: widget.source.minZoom,
       sourceMaxZoom: widget.source.maxZoom,
     );
+    // Region ROI: keep only tiles whose geographic bbox intersects the region.
+    // This runs *after* the viewport selection cache, so the cache key stays
+    // camera-only; a region change simply re-filters the same selection.
+    var visibleTiles = selection.tiles;
+    final region = widget.regionNotifier?.value;
+    if (region != null && region.enabled && widget.regionPolicy.tileRoi) {
+      final grid = TileGrid.of(widget.source.scheme, selection.dataZoom);
+      visibleTiles = selection.tiles.where((key) {
+        final tileBounds = GeoBounds(
+          south: grid.south(key.y),
+          west: grid.west(key.x),
+          north: grid.north(key.y),
+          east: grid.east(key.x),
+        );
+        return region.intersectsBounds(tileBounds);
+      }).toList(growable: false);
+    }
+    final effectiveSelection = TileSelection(
+      desiredZ: selection.desiredZ,
+      dataZoom: selection.dataZoom,
+      renderZoom: selection.renderZoom,
+      tiles: visibleTiles,
+    );
+
     _visibleNow
       ..clear()
-      ..addAll(selection.tiles);
+      ..addAll(effectiveSelection.tiles);
     // 快速旋转/拖动时，队列里堆的多是"已经转过去"的瓦片。不丢的话它们把
     // worker 占满，前缘真正需要的瓦片排在后面——表现就是"转到哪儿，哪儿半天
     // 才补上"。保留：当前视野内 + 补洞用的祖先。
@@ -595,13 +631,13 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
             _fallback.contains(TileKey(z, x, y)),
       );
     }
-    _requestTiles(selection.tiles, camera, selection.dataZoom);
+    _requestTiles(effectiveSelection.tiles, camera, effectiveSelection.dataZoom);
 
     // What this frame can actually draw. Resolving here (instead of inside the
     // painter) is what lets us answer the follow-up question: for the tiles with
     // nothing at all, should a coarser tile be fetched so the gap gets covered?
     final draw = resolveVectorDrawTiles(
-      visible: selection.tiles,
+      visible: effectiveSelection.tiles,
       isLoaded: _decoded.containsKey,
       isKnownEmpty: _knownEmpty.contains,
       sourceMinZoom: widget.source.minZoom,
@@ -627,17 +663,20 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
       _ensureTile(ancestor, priority: _kLowPriority);
     }
 
-    _reportDiagnostics(selection);
+    _reportDiagnostics(effectiveSelection);
     _pushFeatureHits(camera);
 
     // 性能报表的就绪度/缓存占用。不挂在 onDiagnostics 上：那个回调是可选的，
     // 而报表要能独立工作（示例里就不传回调）。
     if (PerfMetrics.enabled) {
       var ready = 0;
-      for (final key in selection.tiles) {
+      for (final key in effectiveSelection.tiles) {
         if (_decoded.containsKey(key)) ready++;
       }
-      PerfMetrics.recordTiles(ready: ready, total: selection.tiles.length);
+      PerfMetrics.recordTiles(
+        ready: ready,
+        total: effectiveSelection.tiles.length,
+      );
       PerfMetrics.recordCache(
         entries: _decoded.length,
         cap: widget.maxCachedTiles,
@@ -661,6 +700,8 @@ class _MvtVectorLayerState extends State<MvtVectorLayer> {
               sourceMaxZoom: widget.source.maxZoom,
               scheme: widget.source.scheme,
               imageSources: imageSources,
+              regionNotifier: widget.regionNotifier,
+              regionPolicy: widget.regionPolicy,
               fillBatcher: _fillBatcher,
           lineBatcher: _lineBatcher,
             ),
@@ -977,6 +1018,96 @@ class _FillMeshBatcher {
   }
 }
 
+final Expando<GeoBounds> _mvtFeatureBoundsCache = Expando<GeoBounds>();
+
+GeoBounds _mvtBounds(Iterable<Vec2> points, TileKey key) {
+  var minLat = double.infinity;
+  var maxLat = -double.infinity;
+  var minLng = double.infinity;
+  var maxLng = -double.infinity;
+  for (final point in points) {
+    final ll = mvtTilePointToLatLng(
+      point,
+      z: key.z,
+      tileX: key.x,
+      tileY: key.y,
+      extent: 1,
+    );
+    if (ll.latitude < minLat) minLat = ll.latitude;
+    if (ll.latitude > maxLat) maxLat = ll.latitude;
+    if (ll.longitude < minLng) minLng = ll.longitude;
+    if (ll.longitude > maxLng) maxLng = ll.longitude;
+  }
+  return GeoBounds(south: minLat, west: minLng, north: maxLat, east: maxLng);
+}
+
+bool _mvtRegionAllowsFill(
+  RegionSnapshot? region,
+  MvtFillPolygon polygon,
+  TileKey key,
+  RegionPolicy policy,
+) {
+  if (region == null ||
+      !region.enabled ||
+      policy.featureTest == RegionFeatureTest.none) {
+    return true;
+  }
+  final bounds = _mvtFeatureBoundsCache[polygon] ??= () {
+    final pts = <Vec2>[];
+    for (final ring in polygon.rings) {
+      pts.addAll(ring);
+    }
+    return _mvtBounds(pts, key);
+  }();
+  return region.intersectsBounds(bounds);
+}
+
+bool _mvtRegionAllowsLine(
+  RegionSnapshot? region,
+  MvtPolyline line,
+  TileKey key,
+  RegionPolicy policy,
+) {
+  if (region == null ||
+      !region.enabled ||
+      policy.featureTest == RegionFeatureTest.none) {
+    return true;
+  }
+  final bounds = _mvtFeatureBoundsCache[line] ??= _mvtBounds(line.points, key);
+  return region.intersectsBounds(bounds);
+}
+
+bool _mvtRegionAllowsSymbol(
+  RegionSnapshot? region,
+  MvtSymbol symbol,
+  TileKey key,
+  RegionPolicy policy,
+) {
+  if (region == null ||
+      !region.enabled ||
+      policy.featureTest == RegionFeatureTest.none) {
+    return true;
+  }
+  final ll = mvtTilePointToLatLng(
+    symbol.anchor,
+    z: key.z,
+    tileX: key.x,
+    tileY: key.y,
+    extent: 1,
+  );
+  if (policy.featureTest == RegionFeatureTest.bounds) {
+    return region.intersectsBounds(
+      GeoBounds(
+        south: ll.latitude,
+        west: ll.longitude,
+        north: ll.latitude,
+        east: ll.longitude,
+      ),
+    );
+  }
+  return region.containsPoint(ll);
+}
+
 class _MvtPainter extends CustomPainter {
   _MvtPainter({
     required this.style,
@@ -991,9 +1122,11 @@ class _MvtPainter extends CustomPainter {
     required this.sourceMaxZoom,
     required this.scheme,
     required this.imageSources,
+    this.regionNotifier,
+    this.regionPolicy = RegionPolicy.standard,
     required this.fillBatcher,
     required this.lineBatcher,
-  });
+  }) : super(repaint: regionNotifier);
 
   final StyleSpec style;
   final MapCamera camera;
@@ -1009,6 +1142,9 @@ class _MvtPainter extends CustomPainter {
   final int sourceMaxZoom;
   final TileSchemeKind scheme;
   final Map<String, ImageSource>? imageSources;
+  final ValueNotifier<RegionSnapshot>? regionNotifier;
+  final RegionPolicy regionPolicy;
+  final RegionClipCache _regionClip = RegionClipCache();
 
   /// 填充网格的顶点缓冲池（由 State 持有，跨帧复用，避免每帧重新分配）。
   final _FillMeshBatcher fillBatcher;
@@ -1112,28 +1248,39 @@ class _MvtPainter extends CustomPainter {
 
     final clipSw = PerfMetrics.start();
     final clip = projector.clipCircle(state);
-    if (clip != null) {
+    final regionClip = _regionClip.pathFor(
+      regionNotifier?.value,
+      camera,
+      size,
+      owner: regionNotifier,
+    );
+    final geometryClip = regionPolicy.clipGeometry ? regionClip : null;
+    final clipped = clip != null || geometryClip != null;
+    if (clipped) {
       canvas.save();
-      // `ui.Path` 没有 dispose()：native 内存只能等 GC finalizer。
-      // 圆不变时复用同一个 Path（自动旋转不改 center/radius），只有缩放/
-      // 视口变化才重建。
-      final center = Offset(clip.center.x, clip.center.y);
-      var clipPath = _cachedClipPath;
-      if (clipPath == null ||
-          _cachedClipCenter != center ||
-          _cachedClipRadius != clip.radius) {
-        clipPath = Path()
-          ..addOval(Rect.fromCircle(center: center, radius: clip.radius));
-        _cachedClipPath = clipPath;
-        _cachedClipCenter = center;
-        _cachedClipRadius = clip.radius;
-        ResourceLedger.created(
-          ResourceKind.path,
-          'mvt.clipCircle',
-          clipPath,
-        );
+      if (clip != null) {
+        // `ui.Path` 没有 dispose()：native 内存只能等 GC finalizer。
+        // 圆不变时复用同一个 Path（自动旋转不改 center/radius），只有缩放/
+        // 视口变化才重建。
+        final center = Offset(clip.center.x, clip.center.y);
+        var clipPath = _cachedClipPath;
+        if (clipPath == null ||
+            _cachedClipCenter != center ||
+            _cachedClipRadius != clip.radius) {
+          clipPath = Path()
+            ..addOval(Rect.fromCircle(center: center, radius: clip.radius));
+          _cachedClipPath = clipPath;
+          _cachedClipCenter = center;
+          _cachedClipRadius = clip.radius;
+          ResourceLedger.created(
+            ResourceKind.path,
+            'mvt.clipCircle',
+            clipPath,
+          );
+        }
+        canvas.clipPath(clipPath);
       }
-      canvas.clipPath(clipPath);
+      if (geometryClip != null) canvas.clipPath(geometryClip);
     }
     PerfMetrics.recordProbePaint('mvt.clip', clipSw);
 
@@ -1202,7 +1349,7 @@ class _MvtPainter extends CustomPainter {
       }
     }
 
-    if (clip != null) canvas.restore();
+    if (clipped) canvas.restore();
 
     for (final layer in symbolLayers) {
       final sw = PerfMetrics.start();
@@ -1214,6 +1361,7 @@ class _MvtPainter extends CustomPainter {
         state,
         flat,
         drawOrder,
+        regionPolicy.clipSymbols ? regionClip : null,
       );
       PerfMetrics.recordProbePaint('mvt.symbols', sw);
     }
@@ -1239,6 +1387,14 @@ class _MvtPainter extends CustomPainter {
       deferVertices: (v) =>
           _pendingDispose.add((vertices: v, site: 'image_overlay.paint')),
       deferShader: _pendingShaders.add,
+      regionClip: regionPolicy.clipGeometry
+          ? _regionClip.pathFor(
+              regionNotifier?.value,
+              camera,
+              size,
+              owner: regionNotifier,
+            )
+          : null,
       camera: camera,
       image: img.image,
       bounds: img.bounds,
@@ -1328,6 +1484,7 @@ class _MvtPainter extends CustomPainter {
     final outlines = <(int, int), Path>{};
     final order = <(int, int)>[];
 
+    final region = regionNotifier?.value;
     for (final key in drawTiles) {
       final tile = decoded[key];
       final buckets = tile?.fills[sourceLayer];
@@ -1338,6 +1495,7 @@ class _MvtPainter extends CustomPainter {
 
       for (var i = 0; i < buckets.length; i++) {
         final polygon = buckets[i];
+        if (!_mvtRegionAllowsFill(region, polygon, key, regionPolicy)) continue;
         final int fillArgb;
         final int outlineArgb;
         if (colorConstant) {
@@ -1480,6 +1638,7 @@ class _MvtPainter extends CustomPainter {
     CameraState state,
     bool flat,
     List<TileKey> drawTiles,
+    Path? symbolClip,
   ) {
     // `symbol-placement` depends only on zoom, so read it once per layer and let
     // `_DecodedTile` pick the matching sampler (point vs. line midpoints).
@@ -1497,6 +1656,15 @@ class _MvtPainter extends CustomPainter {
       for (final symbol
           in decodedTile.symbolsFor(sourceLayer, placement: placement)) {
         if (!layer.matches(symbol.properties, camera.zoom)) continue;
+        if (regionPolicy.filterSymbols &&
+            !_mvtRegionAllowsSymbol(
+              regionNotifier?.value,
+              symbol,
+              key,
+              regionPolicy,
+            )) {
+          continue;
+        }
         final anchor = mapping.project(symbol.anchor);
         if (anchor == null) continue; // behind the globe
         final ctx = ExpressionContext(
@@ -1520,8 +1688,13 @@ class _MvtPainter extends CustomPainter {
       }
     }
     if (symbols.isEmpty) return;
+    if (symbolClip != null) {
+      canvas.save();
+      canvas.clipPath(symbolClip);
+    }
     SymbolPainter(viewport: Size(state.size.width, state.size.height))
         .paint(canvas, symbols);
+    if (symbolClip != null) canvas.restore();
   }
 
   // --- line ------------------------------------------------------------------
@@ -1536,6 +1709,7 @@ class _MvtPainter extends CustomPainter {
     List<TileKey> drawTiles,
   ) {
     final ctx = ExpressionContext(zoom: camera.zoom);
+    final region = regionNotifier?.value;
     final cap = _strokeCap(layer.string('line-cap', ctx));
     final join = _strokeJoin(layer.string('line-join', ctx));
 
@@ -1578,6 +1752,7 @@ class _MvtPainter extends CustomPainter {
         if (mapping == null) continue;
         for (final line in buckets) {
           if (!layer.matches(line.properties, camera.zoom)) continue;
+          if (!_mvtRegionAllowsLine(region, line, key, regionPolicy)) continue;
           any = _addPolyline(path, line, mapping, patternPx) || any;
         }
       }
@@ -1607,6 +1782,7 @@ class _MvtPainter extends CustomPainter {
       if (mapping == null) continue;
       for (final line in buckets) {
         if (!layer.matches(line.properties, camera.zoom)) continue;
+        if (!_mvtRegionAllowsLine(region, line, key, regionPolicy)) continue;
         final fctx = ExpressionContext(
           zoom: camera.zoom,
           properties: line.properties,
@@ -1752,6 +1928,7 @@ class _MvtPainter extends CustomPainter {
   ) {
     lineBatcher.clear();
     final batch = lineBatcher[argb];
+    final region = regionNotifier?.value;
     var count = 0;
     for (final key in drawTiles) {
       final buckets = decoded[key]?.lines[sourceLayer];
@@ -1760,6 +1937,7 @@ class _MvtPainter extends CustomPainter {
       if (mapping == null) continue;
       for (final line in buckets) {
         if (!layer.matches(line.properties, camera.zoom)) continue;
+        if (!_mvtRegionAllowsLine(region, line, key, regionPolicy)) continue;
         if (!_appendLineQuad(
             batch, line.points, line.unitXYZ, mapping, width * 0.5)) {
           lineBatcher.clear();
@@ -2104,5 +2282,7 @@ class _MvtPainter extends CustomPainter {
       // `notifyListeners`、**不** bump revision。若 camera 身份稳定，仅靠上面的
       // 比较不会触发重绘，导致新图片不出现。这里补上 imageSources 的身份比较
       // （每次注册都重建不可变 map），让控制器驱动的 raster 层及时刷新。
-      oldDelegate.imageSources != imageSources;
+      oldDelegate.imageSources != imageSources ||
+      oldDelegate.regionNotifier != regionNotifier ||
+      oldDelegate.regionPolicy != regionPolicy;
 }

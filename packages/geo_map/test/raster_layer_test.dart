@@ -133,6 +133,25 @@ void main() {
             'on the visible hemisphere');
   });
 
+  testWidgets('2D + non-Mercator image uses flat projection, not globe',
+      (WidgetTester tester) async {
+    final rendered = await tester.runAsync(() async {
+      final img = await _makeImage(64, 64);
+      final out = await _renderRaster(flat: true, mercator: false, img: img);
+      final data = await out.toByteData(format: ui.ImageByteFormat.rawRgba);
+      return data!.buffer.asUint8List();
+    });
+    final cam = _camera(flat: true);
+    final p = cam.project(const LatLng(37.5, 107.5));
+    final idx = (p.y.round() * 800 + p.x.round()) * 4 + 3;
+    expect(
+      rendered![idx],
+      greaterThan(0),
+      reason: 'flat non-Mercator raster must cover its flat-projected bounds; '
+          'falling into the orthographic sphere path leaves this pixel empty',
+    );
+  });
+
   testWidgets('raster-opacity 0 draws nothing', (WidgetTester tester) async {
     final ui.Image image = (await tester.runAsync(() async {
       final img = await _makeImage(64, 64);

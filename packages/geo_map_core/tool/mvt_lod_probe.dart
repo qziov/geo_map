@@ -66,7 +66,7 @@ void main(List<String> args) {
 
       final ratio = verts == 0 ? 0 : vertsSimplified / verts;
       stdout.writeln('  ${layer.name}: fill polys=${polys.length} '
-          '(drop tiny=$dropped) verts=$verts -> $vertsSimplified '
+          '(kept=$polysKept, drop tiny=$dropped) verts=$verts -> $vertsSimplified '
           '(${(ratio * 100).toStringAsFixed(0)}%) · meshable=$vertsMeshed'
           ' | line pts=$linePts -> $linePtsSimplified (drop=$linesDropped)');
     }

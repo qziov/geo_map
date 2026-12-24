@@ -34,6 +34,8 @@ CORE_WHITELIST = {
     "SpriteIndex", "SpriteIcon", "GeoGeometryKind", "pointInRing",
     "pointInPolygon", "pointInMultiPolygon", "ringSignedArea",
     "normalizeRingWinding", "unwrapLongitudes", "splitRingAtSeam",
+    "GeoBounds", "RegionInput", "RegionSnapshot", "prepareRegionInput",
+    "geometryBounds",
 }
 
 # Files geo_map.dart exports (plus the vendor camera that defines LatLng/Bounds).
@@ -47,6 +49,11 @@ GEO_MAP_FILES = [
     "lib/src/gesture/globe_gesture_overlay.dart",
     "lib/src/query/geo_feature_registry.dart",
     "lib/src/query/geo_pick_projection.dart",
+    "lib/src/region/region_controller.dart",
+    "lib/src/region/region_clip.dart",
+    "lib/src/region/region_policy.dart",
+    "lib/src/style/geojson_layer.dart",
+    "lib/src/style/geojson_tile_source.dart",
     "lib/src/globe/globe_image_layer.dart",
     "lib/src/globe/geojson_vector_source.dart",
     "lib/src/globe/globe_projection.dart",

@@ -1,5 +1,7 @@
 /// Value-keyed selection reuse: the same camera must not re-run selection
 /// when only tile-arrival state changed (the MVT layer's `_revision` path).
+library;
+
 import 'package:geo_map_core/geo_map_core.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:test/test.dart';

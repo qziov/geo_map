@@ -5,6 +5,12 @@
 /// importing each controller separately. Method names mirror MapLibre's
 /// `map.*` / `map.style.*`; `before` is equivalent to MapLibre's `beforeId`.
 ///
+/// **Construction**: use [MapHandle.create] to let the facade build the
+/// camera / style / feature registry — then a single `dispose()` frees them
+/// all (except a host-supplied `popups`, which it only takes ownership of).
+/// Use the primary constructor only when controllers are reused across widgets
+/// or owned by a provider; then the host disposes them.
+///
 /// **Two kinds of "source" live here and must not be confused**:
 /// * [addSource] / [removeSource] manage **style source definitions**
 ///   (`StyleDocument.sources`, the `{'type': ...}` declarations).
@@ -21,14 +27,17 @@ import 'dart:ui' show Size;
 import 'package:flutter/animation.dart' show Curve, Curves;
 import 'package:flutter/painting.dart' show EdgeInsets;
 import 'package:geo_map_core/geo_map_core.dart'
-    show GeoGeometryKind, GeoJsonFeature, GeoSourceDiff;
+    show GeoGeometryKind, GeoJsonFeature, GeoSourceDiff, StyleSpec;
 import 'package:latlong2/latlong.dart';
 
 import '../camera/camera_animation.dart'
     show cameraForBounds, flyZoomArc, flyZoomAt;
 import '../camera/camera_animator.dart';
 import '../camera/geo_map_controller.dart';
+import '../camera/map_events.dart' show MapEventHandler, MapEventType;
+import '../globe/globe_projection.dart' show GlobeProjectionDelegate;
 import '../query/geo_feature_registry.dart';
+import '../region/region_controller.dart';
 import '../style/style_controller.dart';
 import '../vendor/flutter_map_camera/flutter_map_camera.dart' show LatLngBounds;
 import 'geo_popup_binding.dart';
@@ -51,7 +60,77 @@ class MapHandle {
     required this.style,
     required this.features,
     this.popups,
-  });
+    this.regions,
+  }) : _ownsControllers = false {
+    if (regions != null) features.attachRegionController(regions);
+  }
+
+  /// Host-provided controllers are owned by the host: this handle only holds
+  /// references, so [dispose] does NOT free them (the host does).
+  MapHandle._owned({
+    required this.camera,
+    required this.style,
+    required this.features,
+    required this.popups,
+    this.regions,
+  }) : _ownsControllers = true {
+    features.attachRegionController(regions);
+  }
+
+  /// Convenience factory: builds the camera, style and feature registry
+  /// internally so business code only ever holds this one object — and
+  /// [dispose] releases everything.
+  ///
+  /// `popups` is **not** built here: a [GeoPopupController] wraps a shared
+  /// [GeoMapPopupController] that the host (usually a provider) owns. Pass it in
+  /// when you need click-to-popup; `create` then takes ownership and disposes
+  /// it too. Leave it `null` (default) for popup-free maps.
+  ///
+  /// Use the primary [MapHandle] constructor instead when a controller is
+  /// reused across widgets or watched by a provider — then the host keeps
+  /// owning (and disposing) the controllers.
+  ///
+  /// ```dart
+  /// final map = MapHandle.create(
+  ///   useGlobe: true,
+  ///   initialCenter: const LatLng(35, 105),
+  ///   initialZoom: 3,
+  ///   style: StyleSpec.parse(styleJson),
+  ///   // popups: GeoPopupController(hostGeoPopup), // optional
+  /// );
+  /// // ...
+  /// map.dispose(); // frees camera + style + features (+ popups if provided)
+  /// ```
+  factory MapHandle.create({
+    bool useGlobe = true,
+    GlobeProjectionDelegate? projectionDelegate,
+    LatLng initialCenter = const LatLng(30, 105),
+    double initialZoom = 4.2,
+    double minZoom = 1,
+    double maxZoom = 8,
+    required StyleSpec style,
+    RegionController? regions,
+    GeoPopupController? popups,
+  }) {
+    return MapHandle._owned(
+      camera: GeoMapController(
+        useGlobe: useGlobe,
+        projectionDelegate: projectionDelegate,
+        initialCenter: initialCenter,
+        initialZoom: initialZoom,
+        minZoom: minZoom,
+        maxZoom: maxZoom,
+      ),
+      style: GeoStyleController(style),
+      features: GeoFeatureRegistry(),
+      popups: popups,
+      regions: regions,
+    );
+  }
+
+  /// True when [MapHandle.create] built the controllers (so [dispose] frees
+  /// them); false when the host passed them in via the primary constructor.
+  final bool _ownsControllers;
 
   /// Camera / projection mode / gestures.
   final GeoMapController camera;
@@ -66,6 +145,10 @@ class MapHandle {
 
   /// Optional popup arbiter for `map.on('click', layerId, handler)`.
   final GeoPopupController? popups;
+
+  /// Optional per-map region state. When supplied, feature queries are
+  /// filtered by the same region bindings used by the render layers.
+  final RegionController? regions;
 
   late final CameraAnimator _animator = CameraAnimator(camera);
 
@@ -177,6 +260,43 @@ class MapHandle {
 
   void offTap(String sourceId) => popups?.unregisterPopup(sourceId);
 
+  // --- semantic events (MapLibre `map.on('zoomstart'|'zoomend'|...)`) -------
+  //
+  // Pure forwarding to [camera]'s event bus. The same closure-return shape is
+  // used so callers do not have to juggle a separate `off`: keep the returned
+  // closure and call it to unsubscribe.
+  //
+  // NOTE: `querySourceFeatures` (the per-frame "what point features are on
+  // screen" push) is intentionally NOT exposed here — that is the
+  // `MvtVectorLayer.onFeaturesChanged` callback (§5.8), a different abstraction
+  // from this imperative facade. See the API doc §2 / §5.8.
+
+  /// Subscribe to a camera event ([MapEventType.moveStart/zoomStart/click/…]).
+  ///
+  /// Returns the **unsubscribe closure**; call it to remove the handler.
+  /// Mirrors `GeoMapController.on` — kept identical so the facade adds no
+  /// second subscription model.
+  void Function() on(MapEventType type, MapEventHandler handler) =>
+      camera.on(type, handler);
+
+  /// Subscribe for a single event delivery; the closure self-removes.
+  void Function() once(MapEventType type, MapEventHandler handler) =>
+      camera.once(type, handler);
+
+  // --- 2D / 3D mode ---------------------------------------------------------
+  //
+  // `setMode` on the controller is the engine-internal primitive; this facade
+  // exposes it as [setGlobe] so business code never has to reach into
+  // `camera.setMode` directly. center/zoom are preserved across the switch
+  // (the controller rebuilds the delegate with the same camera state).
+
+  /// Switch between flat (2D, `false`) and globe (3D, `true`) projection.
+  /// No-op when already in the requested mode.
+  void setGlobe(bool globe) => camera.setMode(globe);
+
+  /// Whether the current projection is the 3D globe.
+  bool get isGlobe => camera.isGlobe;
+
   // --- camera ---------------------------------------------------------------
 
   /// Immediate move. Cancels any running eased animation first.
@@ -279,6 +399,23 @@ class MapHandle {
     );
   }
 
-  /// Cancel any running animation. Call from the owning provider's dispose.
-  void dispose() => _animator.dispose();
+  /// Release resources.
+  ///
+  /// * **`MapHandle.create`** (facade owns the controllers): releases the
+  ///   internal animator **and** the camera / style / features / popups it
+  ///   built. Call this once; it is the only dispose the business layer needs.
+  /// * **Primary constructor** (host owns the controllers): releases **only**
+  ///   the internal animator. The host is still responsible for disposing the
+  ///   `camera` / `style` / `features` / `popups` it passed in.
+  void dispose() {
+    _animator.dispose();
+    if (_ownsControllers) {
+      camera.dispose();
+      style.dispose();
+      features.dispose();
+      popups?.dispose();
+      // `regions` is host-provided even in create (an optional binding); leave
+      // it to the host, matching the primary constructor's convention.
+    }
+  }
 }

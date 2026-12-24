@@ -14,6 +14,7 @@ export 'src/math/point_in_polygon.dart';
 export 'src/math/projections.dart';
 export 'src/math/sphere_subdivide.dart';
 export 'src/query/feature_query.dart';
+export 'src/region/region.dart';
 export 'src/mvt/mvt.dart';
 export 'src/mvt/mvt_async.dart';
 export 'src/mvt/mvt_bucket.dart';

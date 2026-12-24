@@ -22,6 +22,8 @@ import 'package:latlong2/latlong.dart' show LatLng;
 import '../camera/projection_mode.dart' show isFlatProjection;
 import '../diagnostics/resource_ledger.dart';
 import '../globe/image_overlay.dart' show ImageSource, paintImageOverlay;
+import '../region/region_clip.dart' show RegionClipCache;
+import '../region/region_policy.dart' show RegionFeatureTest, RegionPolicy;
 import '../vendor/flutter_map_camera/flutter_map_camera.dart';
 import 'sprite_atlas.dart';
 import 'style_controller.dart';
@@ -129,6 +131,37 @@ bool _lngIntersectsWindow(_GeoBBox bbox, GeoBounds view) {
   return false;
 }
 
+/// Region filter applied *before* projection. Points get an exact
+/// point-in-polygon test; lines/polygons keep bbox overlap so geometry crossing
+/// the corridor is never silently dropped.
+bool _regionAllows(
+  ValueNotifier<RegionSnapshot>? notifier,
+  GeoJsonFeature feature,
+  RegionPolicy policy, {
+  _GeoBBox? bbox,
+}) {
+  final region = notifier?.value;
+  if (region == null ||
+      !region.enabled ||
+      policy.featureTest == RegionFeatureTest.none) {
+    return true;
+  }
+  if (bbox != null) {
+    final bounds = GeoBounds(
+      south: bbox.minLat,
+      west: bbox.minLng,
+      north: bbox.maxLat,
+      east: bbox.maxLng,
+    );
+    if (!region.intersectsBounds(bounds)) return false;
+  } else if (policy.featureTest == RegionFeatureTest.bounds) {
+    final b = geometryBounds(feature.geometry);
+    if (b == null || !region.intersectsBounds(b)) return false;
+  }
+  if (policy.featureTest == RegionFeatureTest.bounds) return true;
+  return region.intersectsGeometry(feature.geometry);
+}
+
 class StyleVectorLayer extends StatelessWidget {
   const StyleVectorLayer({
     super.key,
@@ -139,6 +172,8 @@ class StyleVectorLayer extends StatelessWidget {
     this.sprite,
     this.imageSources,
     this.registry,
+    this.regionNotifier,
+    this.regionPolicy = RegionPolicy.standard,
   })  : sources = null,
         assert(style != null || controller != null,
             'provide either style or controller');
@@ -157,6 +192,8 @@ class StyleVectorLayer extends StatelessWidget {
     this.sprite,
     this.imageSources,
     this.registry,
+    this.regionNotifier,
+    this.regionPolicy = RegionPolicy.standard,
   })  : features = const [],
         assert(style != null || controller != null,
             'provide either style or controller');
@@ -193,6 +230,14 @@ class StyleVectorLayer extends StatelessWidget {
   /// [features] / [sources] are used and no notifier is subscribed.
   final GeoFeatureRegistry? registry;
 
+  /// Optional per-key region notifier. The painter subscribes via
+  /// `CustomPainter.repaint`, so a region change repaints without rebuilding
+  /// this widget subtree.
+  final ValueNotifier<RegionSnapshot>? regionNotifier;
+
+  /// Per-layer semantics: feature test, pixel clip, symbol handling.
+  final RegionPolicy regionPolicy;
+
   @override
   Widget build(BuildContext context) {
     final camera = MapCamera.of(context);
@@ -218,6 +263,8 @@ class StyleVectorLayer extends StatelessWidget {
             camera: camera,
             opacity: opacity,
             imageSources: images,
+            regionNotifier: regionNotifier,
+            regionPolicy: regionPolicy,
           ),
           child: const SizedBox.expand(),
         ),
@@ -254,7 +301,9 @@ class _StyleVectorPainter extends CustomPainter {
     required this.camera,
     required this.opacity,
     required this.imageSources,
-  });
+    this.regionNotifier,
+    this.regionPolicy = RegionPolicy.standard,
+  }) : super(repaint: regionNotifier);
 
   final StyleSpec style;
   final List<GeoJsonFeature> features;
@@ -265,6 +314,9 @@ class _StyleVectorPainter extends CustomPainter {
   final MapCamera camera;
   final double opacity;
   final Map<String, ImageSource>? imageSources;
+  final ValueNotifier<RegionSnapshot>? regionNotifier;
+  final RegionPolicy regionPolicy;
+  final RegionClipCache _regionClip = RegionClipCache();
 
   /// Runtime state for one feature, fed into `["feature-state", key]`.
   ///
@@ -335,6 +387,10 @@ class _StyleVectorPainter extends CustomPainter {
           if (!layer.matches(feature.properties, camera.zoom)) continue;
           final geometry = feature.geometry;
           if (geometry is! PointGeometry) continue;
+          if (regionPolicy.filterSymbols &&
+              !_regionAllows(regionNotifier, feature, regionPolicy)) {
+            continue;
+          }
           // 视锥剔除：点在视口（含余量）外时整条跳过投影 + 符号解析 + 碰撞，
           // 与 MapLibre `symbol_projection.cpp` 的 isVisible(anchor) 同思路。
           final pt = geometry.point;
@@ -394,6 +450,9 @@ class _StyleVectorPainter extends CustomPainter {
         if (!(bbox.maxLat >= view.south &&
             bbox.minLat <= view.north &&
             _lngIntersectsWindow(bbox, view))) {
+          continue;
+        }
+        if (!_regionAllows(regionNotifier, feature, regionPolicy, bbox: bbox)) {
           continue;
         }
         final paths = _pathsFor(feature.geometry, projector, state, flat);
@@ -581,6 +640,14 @@ class _StyleVectorPainter extends CustomPainter {
       brightnessMax: layer.number('raster-brightness-max', ctx) ?? 1,
       contrast: layer.number('raster-contrast', ctx) ?? 0,
       saturation: layer.number('raster-saturation', ctx) ?? 0,
+      regionClip: regionPolicy.clipGeometry
+          ? _regionClip.pathFor(
+              regionNotifier?.value,
+              camera,
+              size,
+              owner: regionNotifier,
+            )
+          : null,
     );
   }
 
@@ -782,7 +849,9 @@ class _StyleVectorPainter extends CustomPainter {
       oldDelegate.registryRevision != registryRevision ||
       oldDelegate.sprite != sprite ||
       oldDelegate.opacity != opacity ||
-      oldDelegate.imageSources != imageSources;
+      oldDelegate.imageSources != imageSources ||
+      oldDelegate.regionNotifier != regionNotifier ||
+      oldDelegate.regionPolicy != regionPolicy;
 }
 
 class _FeaturePaths {

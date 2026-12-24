@@ -10,6 +10,7 @@
 ## 目录
 
 - [0. 这是什么](#0-这是什么)
+  - [推荐主线：MapHandle（整张地图的单一出口）](#推荐主线maphandle整张地图的单一出口)
 - [1. 快速开始](#1-快速开始)
 - [2. GeoMapController](#2-geomapcontroller)
   - [2.4 语义化地图事件（MapLibre-style）](#24-语义化地图事件maplibre-style)
@@ -35,6 +36,7 @@
   - [10.3 绑定式弹窗（推荐）](#103-绑定式弹窗推荐)
   - [10.4 九宫格锚点](#104-九宫格锚点)
   - [10.5 约束与踩坑](#105-约束与踩坑)
+- [11. 地理范围掩膜 / 区域过滤](#11-地理范围掩膜--区域过滤)
 
 ---
 
@@ -56,6 +58,79 @@
 - 二者复用同一套瓦片引擎与缓存，所以离线底图、HTTP 源在两种视图下都能直接复用。
 
 **重要约束**：不要用 `GeoMapController.setMode()` 直接切换视图。正确的切换入口是状态层的 `mapUseGlobeProvider`（见 [第 9 章](#9-与-app_client-的落地对照)），由它驱动 delegate 替换。直接调 `setMode` 会绕过状态管理，导致 UI 与控制器状态不一致。
+
+---
+
+### 推荐主线：MapHandle（整张地图的单一出口）
+
+`MapHandle`（`package:geo_map/geo_map.dart` 导出，源码 `src/widget/map_handle.dart`）是
+**业务层与引擎交互的推荐入口**：一个对象聚合了相机、样式、要素、查询、弹窗、区域
+五个子系统，方法名对标 MapLibre 的 `map.*` / `map.style.*`。业务代码只需要 import、
+持有、`dispose` **这一个**对象，不必再分别引 `GeoMapController` / `GeoStyleController`
+/ `GeoFeatureRegistry` / `GeoPopupController`。
+
+> **详细用法见 [MAP_HANDLE_GUIDE.md](./MAP_HANDLE_GUIDE.md)**——以 MapHandle 为主线的
+> 逐章讲解（生命周期、相机/2D-3D、事件、样式、要素、查询、弹窗、区域、从分散式迁移的
+> 对照表、端到端可运行示例）。本节只给速查。
+
+```dart
+final map = MapHandle(
+  camera:   GeoMapController(useGlobe: true, initialCenter: const LatLng(35, 105), initialZoom: 3),
+  style:    GeoStyleController(StyleSpec.parse(styleJson)),
+  features: GeoFeatureRegistry(),
+  popups:   GeoPopupController(),   // 可选
+  regions:  RegionController(),     // 可选；给查询/绘制加同一套区域过滤
+);
+
+map.setCenter(const LatLng(30, 114));            // 相机：jumpTo / setCenter / setZoom
+await map.flyTo(center: const LatLng(35, 139));  //      / easeTo / flyTo / fitBounds
+map.style.setPaintProperty('land-fill', 'fill-color', '#15324a'); // 样式：map.style.*
+map.source('poi').setData(points, popup: ...);   // 要素：source(id).setData / updateData
+map.queryRenderedFeatures(latLng);               // 查询：点命中
+map.onTap('poi', GeoPopupBinding(...));          // 弹窗：onTap / offTap
+map.on(MapEventType.zoomEnd, (e) { /* ... */ }); // 事件：on / once（返回取消闭包）
+map.setGlobe(true);                              // 2D/3D：setGlobe / isGlobe
+
+// 生命周期：只需 dispose 这一个对象
+map.dispose();
+```
+
+**方法一览（对标 MapLibre）：**
+
+| 类别 | `MapHandle` 方法 | 透传到的子系统 | 对标 MapLibre |
+| --- | --- | --- | --- |
+| 相机 | `jumpTo` / `setCenter` / `setZoom` / `easeTo` / `flyTo` / `fitBounds` | `camera` | `map.jumpTo/easeTo/flyTo/fitBounds` |
+| 样式源 | `addSource` / `removeSource` | `style` | `map.addSource/removeSource` |
+| 要素数据 | `source(id)` / `setData` / `updateData` / `getData` / `removeFeatureSource` / `setFeatureState` / … | `features` | `map.getSource(id).setData / setFeatureState` |
+| 查询 | `queryRenderedFeatures(at, …)` | `features` | `map.queryRenderedFeatures` |
+| 弹窗 | `onTap` / `offTap` | `popups` | `map.on('click', layerId, …)` |
+| 语义事件 | `on(type, handler)` / `once(type, handler)` → 返回取消闭包 | `camera` | `map.on('zoomstart'\|'zoomend'\|…)` |
+| 2D/3D | `setGlobe(bool)` / `isGlobe` | `camera` | —（geo_map 专有） |
+
+> **两种 "source" 不要混**：`addSource`/`removeSource` 管**样式源定义**
+> （`StyleDocument.sources` 的 `{'type': …}` 声明）；`source(id).setData` 管**要素数据**
+> （`GeoFeatureRegistry`）。删除要素数据用 `removeFeatureSource`，因为 `removeSource`
+> 这个名字已被样式源占用。
+
+**与 `GeoStyleController` 主线的关系（重要）：**
+
+- `MapHandle` 是**整张地图**的中枢；`GeoStyleController` 只是其中**样式**这一个维度的中枢。
+  `map.style` 就是那个 `GeoStyleController`，二者能力完全等价、可互相替换。
+- 本扩展**纯增量**：`MapHandle` 既有方法签名一个都没动，新增的 `on` / `once` / `setGlobe` /
+  `isGlobe` 只是转发到已存在的 `camera` 子系统。因此**现有代码零影响**——继续用
+  `GeoMapController` / `GeoStyleController` 的旧写法照常运行（`app_client` 当前即此模式，
+  见 [第 9 章](#9-与-app_client-的落地对照)），新代码建议直接走 `MapHandle`。
+
+**两个边界（不在门面里）：**
+
+1. **视口内源要素查询**（`map.querySourceFeatures` 等价物）仍走
+   `MvtVectorLayer.onFeaturesChanged`（[§5.8](#58-视口内源要素查询querysourcefeatures-等价物)）。
+   它是**图层逐帧推送**的回调（数据来自 MVT 瓦片缓存），与本门面的**命令式**抽象不在
+   同一层面，故不并入。
+2. **2D/3D 切换**：`setGlobe` 直接驱动 `camera.setMode`，适用于**单地图、无多 View 状态
+   管理**的场景（示例、独立页）。在 `app_client` 这类用 Provider 管理多 View 的状态化场景，
+   仍应走 `mapUseGlobeProvider` 由状态驱动切换，避免 UI 与控制器脱节（见上方
+   「2D / 3D 的真相」约束）。
 
 ---
 
@@ -620,6 +695,15 @@ GlobeImageLayer(
 );
 ```
 
+> **投影与采样说明**：`GlobeImageLayer.mercatorSampling` 与 style `raster` 图层的
+> `paint['mercator-sampling']` 都必须按图像自身的投影设置。
+> - Web Mercator 图像（例如 WAFS 全球 PNG）：设为 `true`，UV 的 v 按 Mercator 采样。
+> - 等经纬度 / Plate-Carrée 图像（例如雷达拼图、QREF）：保持 `false`，UV 的 v 按线性纬度采样。
+>
+> 2D 平面下，Mercator 图像走 `drawImageRect` 仿射快路径；非 Mercator 图像走
+> **平面投影网格**（逐顶点 `camera.project` + 视口/区域裁剪），不会再落入球面投影。
+> 3D 球面下两种图像都走球面细分网格。
+
 ### G. MVT 矢量瓦片
 
 ```dart
@@ -1065,6 +1149,77 @@ popup.handleTap(
 6. **`builder` 只拿冠军 hit**：要"一张卡列出全部重叠"就自己用同一锚点再查一次
    （点击点即 `popup.geoPopup.anchor`）。
 7. **`show` 幂等**：锚点相等不重复 `notifyListeners()`。
+
+---
+
+## 11. 地理范围掩膜 / 区域过滤
+
+运行时按地理范围筛选矢量要素、裁剪栅格图像。区域状态由 `RegionController` 持有，渲染层通过 `regionNotifier` 主动订阅（`CustomPainter.repaint`），不做反向 widget 写入。
+
+```dart
+final regions = RegionController();
+
+// 轻量区域：直接发布
+regions.setRegion(
+  'route',
+  input: RegionInput(
+    bounds: const GeoBounds(south: 18, west: 104, north: 42, east: 128),
+    rings: [routeRing],
+  ),
+);
+
+// 重区域（顶点很多）：compute isolate 预处理；过期结果自动丢弃
+await regions.setRegionAsync('route', input: heavyRingInput);
+
+// 查询与绘制使用同一 sourceId → regionKey 绑定
+regions.bindSource('weather', 'route');
+
+// 渲染层接入（StyleVectorLayer / MvtVectorLayer / GlobeImageLayer 均支持）
+StyleVectorLayer(
+  controller: style,
+  features: const [],
+  registry: registry,
+  regionNotifier: regions['route'],
+  regionPolicy: RegionPolicy.standard, // 可换 boundsOnly / filterOnly / clipOnly / strict
+);
+```
+
+### 11.1 核心 API
+
+| API | 说明 |
+| --- | --- |
+| `RegionController` | 每地图实例一个；内部 `key → ValueNotifier<RegionSnapshot>`，每 key 独立 `revision` |
+| `RegionInput(bounds, rings)` | 输入：bbox + 可选 GeoJSON 风格 rings；`rings` 为空时只做 bbox 判定 |
+| `RegionSnapshot` | 不可变快照：`enabled`、`bounds`、`rings`、`revision`；提供 `containsPoint` / `intersectsBounds` / `intersectsGeometry` |
+| `setRegion` / `setRegionAsync` | 同步 / isolate 异步发布；相同输入不重复通知 |
+| `setEnabled(key, bool)` | 开关某个区域；关闭后该区域绑定的图层恢复显示全部 |
+| `bindSource(sourceId, regionKey)` | 让 `GeoFeatureRegistry` / `MapHandle.queryRenderedFeatures` 与绘制使用同一过滤 |
+| `RegionScope` / `RegionSelector` | 只给业务 UI（图例/状态条）读取快照；不用于绘制层 |
+| `RegionClipCache` | 将区域 rings 投影为屏幕 `Path`，Flat 处理世界副本、Globe 复用 `clipRingToHorizon`；按 `owner` 共享缓存 |
+| `RegionPolicy` | 每层语义：`featureTest`（none/bounds/contains）、`clipGeometry`、`filterSymbols`、`clipSymbols`、`tileRoi`；内置 `standard` / `boundsOnly` / `filterOnly` / `clipOnly` / `strict` |
+| `MapHandle(regions: ...)` | 可选传入；`queryRenderedFeatures` 自动按绑定过滤 |
+
+### 11.2 各层策略
+
+- **GeoJSON / `StyleVectorLayer`**：bbox 粗筛 + 点精确 `pointInPolygon`；线/面按 bbox 保守保留（避免把穿越走廊的天气区误删）。要素多时改用 `GeoJsonLayer(preset: GeoJsonRenderPreset.fastLoad, regionNotifier: ...)`：解析放 `compute`，虚拟瓦片索引在 isolate 建，每帧只画可见瓦片。
+- **`MvtVectorLayer`**：三层过滤——① 可视瓦片按区域 bbox 取 ROI；② 要素按 bbox 跳过（面/线）或按锚点精确 `containsPoint`（符号）；③ fill/line 绘制再套 `regionClip`，保证跨边界的几何不会画出掩膜外像素；符号不做像素裁切。
+- **Raster / `StyleVectorLayer(type:'raster')` / `GlobeImageLayer`**：先与区域 bbox 相交，再用 `RegionClipCache` 的 `regionClip` 裁剪。
+- **符号层**：按区域过滤要素，不做像素级切边，避免出现半个标签。
+- **底图 `TileLayer`**：默认不接区域过滤；需要时显式接入。
+
+### 11.3 投影约束
+
+- **Flat**：Mercator 栅格走 `drawImageRect` 快路径；等经纬度栅格（`mercator-sampling: false`）走平面投影网格，区域 clip 为平面 `Path`。
+- **Globe**：区域 rings 经大圆加密 + `clipRingToHorizon` 投影，再与地球圆盘 clip 相交；不使用平面屏幕路径。
+- **跨 ±180°**：区域 bbox / ring 支持日界线；Flat 栅格的非 Mercator 网格当前仍只画单个世界副本，跨日界线铺开属后续项。
+
+### 11.4 约束与踩坑
+
+1. `regionNotifier` 用于绘制层；`RegionScope` 只包少量 UI，避免整棵子树 rebuild。
+2. 多区域使用不同 `regionKey`；一个 layer 只监听一个 key。
+3. 关闭掩膜用 `setEnabled(key, false)`，不要把区域改成空 polygon（空 polygon 表示“区域内无可见内容”）。
+4. 查询一致性靠 `bindSource`；只接 painter 不绑查询会出现“看不见但点得到”。
+5. Globe 像素级裁剪不是 Stencil / mask texture，极端跨地平线场景需视觉回归测试。
 
 ---
 

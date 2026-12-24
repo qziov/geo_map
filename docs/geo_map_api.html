@@ -168,6 +168,7 @@
       <li><a href="#sec8">8. 约束与踩坑</a></li>
       <li><a href="#sec9">9. 与 app_client 的落地对照</a></li>
       <li><a href="#sec10">10. 浮层 / 弹窗（Popup）</a></li>
+      <li><a href="#sec11">11. 地理范围掩膜 / 区域过滤</a></li>
     </ul>
   </nav>
 
@@ -186,6 +187,7 @@
         <li><a href="#sec8">8. 约束与踩坑</a></li>
         <li><a href="#sec9">9. 与 app_client 的落地对照</a></li>
         <li><a href="#sec10">10. 浮层 / 弹窗（Popup）</a></li>
+        <li><a href="#sec11">11. 地理范围掩膜 / 区域过滤</a></li>
       </ul>
     </div>
 
@@ -301,6 +303,72 @@ GeoMap(
 <div class="callout"><strong>再次强调</strong>：业务层请通过 <code>mapUseGlobeProvider</code> 切换 2D/3D，不要直接调用 <code>setMode</code>。<code>setMode</code> 是引擎内部在 provider 变化时替换 delegate 用的。</div>
 <h3 id="23-示例以机场为中心缩放">2.3 示例：以机场为中心缩放</h3>
 <pre><code>controller.zoomAround(LatLng(30.58, 114.30), 8.0); // 武汉天河机场</code></pre>
+<h3 id="24-语义化地图事件maplibre-style">2.4 语义化地图事件（MapLibre-style）</h3>
+<p><code>GeoMapController</code> 本身是 <code>ChangeNotifier</code>，所有相机变化都走 <code>notifyListeners()</code> 广播。 但那是<strong>无差分的泛通知</strong>——<code>ListenableBuilder</code> 只知道「状态变了」，不知道「是缩放变了还是平移变了」， 更没有 MapLibre <code>zoomstart</code> / <code>zoomend</code> 那种生命周期。2.4 这套事件总线在泛通知之上加一层语义化分派， <strong>两者并存、互不干扰</strong>：<code>ListenableBuilder</code> 照常重建 UI，事件总线给业务做监听（如「缩放级到 X 才显示某图层」）。</p>
+<h3 id="事件类型总览">事件类型总览</h3>
+<table>
+<thead><tr><th><code>MapEventType</code></th><th>触发时机</th><th>携带的前后值</th></tr></thead>
+<tbody>
+<tr><td><code>moveStart</code></td><td>手势中中心<strong>首次</strong>开始变化</td><td>—</td></tr>
+<tr><td><code>move</code></td><td>中心变化（每帧）</td><td><code>previousCenter</code>（缩放同时变时附 <code>previousZoom</code>）</td></tr>
+<tr><td><code>moveEnd</code></td><td>手势（含惯性滑行）结束</td><td>—</td></tr>
+<tr><td><code>zoomStart</code></td><td>手势中缩放<strong>首次</strong>开始变化</td><td>—</td></tr>
+<tr><td><code>zoom</code></td><td>缩放级变化（每帧）</td><td><code>previousZoom</code>（中心同时变时附 <code>previousCenter</code>）</td></tr>
+<tr><td><code>zoomEnd</code></td><td>缩放手势结束</td><td>—</td></tr>
+<tr><td><code>click</code></td><td>点击命中地图</td><td><code>point</code>（屏幕坐标）+ <code>lngLat</code>（经纬度）</td></tr>
+</tbody>
+</table>
+<p>一个典型双指缩放的证据序列：<code>zoomStart → zoom → zoom → … → zoomEnd</code>， 同时因锚点平移伴随 <code>moveStart → move → … → moveEnd</code>。<strong>纯点击不会产生空的 start/end</strong>—— start 是懒触发的，只有相机真的变了才发。</p>
+<h3 id="订阅与取消">订阅与取消</h3>
+<pre><code>import &#x27;package:geo_map/geo_map.dart&#x27;;
+
+final controller = myMapController;
+
+// on：持续订阅。返回取消订阅闭包——闭包自己记住 handler，不必另存一份。
+final offZoom = controller.on(MapEventType.zoom, (e) {
+  debugPrint(&#x27;缩放 ${e.previousZoom?.toStringAsFixed(2)} → ${e.zoom.toStringAsFixed(2)}&#x27;);
+});
+
+// once：只触发一次，同样返回取消闭包。
+final offFirstClick = controller.once(MapEventType.click, (e) {
+  debugPrint(&#x27;首次点击 ${e.lngLat}（屏幕 ${e.point}）&#x27;);
+});
+
+// 生命周期：只在用户手势中配对出现；程序调用 move/zoomAround 只发 move/zoom。
+final offEnd = controller.on(MapEventType.zoomEnd, (e) {
+  debugPrint(&#x27;停在 z=${e.zoom.toStringAsFixed(2)}，可在此做落定后的渲染/请求&#x27;);
+});
+
+// 不再需要时（如 State.dispose）：逐个调返回的闭包即可。
+offZoom();
+offFirstClick();
+offEnd();</code></pre>
+<div class="callout"><strong>与 MapLibre 的差异</strong>：MapLibre 的 <code>off(type, handler)</code> 要求宿主自己保存 handler 引用； 这里 <code>on</code>/<code>once</code> 直接返回<strong>取消订阅闭包</strong>，避免漏 off 造成的泄漏。单点 handler 抛异常会被 隔离（<code>FlutterError.reportError</code>）并继续派发给其他 handler，不会拖垮地图主循环。</div>
+<h3 id="事件对象-mapevent">事件对象 <code>MapEvent</code></h3>
+<table>
+<thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>type</code></td><td><code>MapEventType</code></td><td>事件类型</td></tr>
+<tr><td><code>center</code></td><td><code>LatLng</code></td><td>事件发出时的相机中心</td></tr>
+<tr><td><code>zoom</code></td><td><code>double</code></td><td>事件发出时的缩放级</td></tr>
+<tr><td><code>previousCenter</code></td><td><code>LatLng?</code></td><td>变化前中心——仅 <code>move</code> + 缩放伴随平移时有值</td></tr>
+<tr><td><code>previousZoom</code></td><td><code>double?</code></td><td>变化前缩放——仅 <code>zoom</code> + 平移伴随缩放时有值</td></tr>
+<tr><td><code>point</code></td><td><code>Offset?</code></td><td>屏幕坐标——仅 <code>click</code> 有值</td></tr>
+<tr><td><code>lngLat</code></td><td><code>LatLng?</code></td><td>命中经纬度——仅 <code>click</code> 有值</td></tr>
+<tr><td><code>timestamp</code></td><td><code>DateTime</code></td><td>事件产生时刻</td></tr>
+</tbody>
+</table>
+<h3 id="覆盖所有相机来源">覆盖所有相机来源</h3>
+<p><code>move()</code> 是唯一的相机写入口，因此 diff 派发对<strong>所有来源一致生效</strong>：</p>
+<ul>
+<li><strong>用户手势</strong>（拖动 / 双指缩放 / 双击 / 滚轮）：带完整 <code>start</code>/<code>end</code>，惯性滑行期间持续发 <code>move</code>，</li>
+</ul>
+<p><code>moveEnd</code> 落在滑行停止那一刻（与 MapLibre <code>dragend</code> 语义一致）。</p>
+<ul>
+<li><strong>程序调用</strong>（<code>move</code> / <code>zoomAround</code> / <code>jumpTo</code> / <code>easeTo</code> / <code>flyTo</code>）：只发 <code>move</code>/<code>zoom</code></li>
+</ul>
+<p>逐帧事件，<strong>不发</strong> <code>start</code>/<code>end</code>——这点与 MapLibre 一致（程序设相机不产生用户手势事件）。</p>
+<p>完整可运行示例见 <code>globe_lab</code> 的 <strong>语义化地图事件</strong>（<code>lib/lab/examples/map_events_example.dart</code>）。</p>
 <h2 id="sec3">3. 栅格瓦片源</h2>
 <p>瓦片源是底图的来源，统一实现 <code>GeoTileSource</code> 接口（<code>GlobeRasterSource</code> 是 <code>GeoTileSource</code> 的别名）。</p>
 <h3 id="31-mbtilestilesource离线-mbtiles">3.1 <code>MbtilesTileSource</code>（离线 MBTiles）</h3>
@@ -315,6 +383,17 @@ GeoMap(
 <li>读取真实的瓦片层级（zoom levels），供 <code>minZoom</code>/<code>maxZoom</code> 对齐；</li>
 <li>对损坏文件做自愈（重建索引/重新拷贝）。</li>
 </ol>
+<h3 id="打开已落盘的-mbtilesmbtilestilesourceopenfile">打开已落盘的 MBTiles：<code>MbtilesTileSource.openFile</code></h3>
+<p>网络下载到本地的 MBTiles（不经 asset 打包）用 <code>openFile</code>，直接以只读 sqlite 打开给定路径，不做任何拷贝：</p>
+<pre><code>final source = await MbtilesTileSource.openFile(
+  id: &#x27;airways-tiles&#x27;,
+  path: &#x27;/data/user/0/.../documents/nav_data/airWayMessage_1734423000000.mbtiles&#x27;,
+);</code></pre>
+<ul>
+<li>文件不存在 / 不是 SQLite / 没有 <code>tiles</code> 表（table 或 view）→ 抛 <code>StateError</code>；</li>
+<li>其余（真实层级解析、<code>fetch</code> 行为、<code>dispose</code> 语义）与 <code>open</code> 完全一致；</li>
+<li>典型用法：下载器的校验步骤（下载完成先 <code>openFile</code> 确认能打开，再原子替换）。</li>
+</ul>
 <div class="callout"><strong>Web 限制</strong>：当前在 Web 平台下该方法为 stub，会直接抛出异常。Web 端请改用 <code>HttpTileSource</code> 或在线 XYZ 源。</div>
 <h3 id="32-httptilesource在线-xyz-wmts">3.2 <code>HttpTileSource</code>（在线 XYZ / WMTS）</h3>
 <p>支持占位符：<code>{z}</code> <code>{x}</code> <code>{y}</code> <code>{TileMatrix}</code> <code>{prefix}</code> <code>{quadkey}</code> <code>{bbox}</code>。</p>
@@ -464,6 +543,68 @@ class _MapPageState extends ConsumerState&lt;MapPage&gt; {
     );
   }
 }</code></pre>
+<h3 id="58-视口内源要素查询querysourcefeatures-等价物">5.8 视口内源要素查询（querySourceFeatures 等价物）</h3>
+<p>§5 的 <code>GeoFeatureRegistry</code> 是<strong>注册制</strong>：宿主把 features 推给注册表，点击时按屏幕 半径/点面判定命中。它回答「点中了什么」。</p>
+<p><code>MvtVectorLayer</code> 的 <code>onFeaturesChanged</code> 回答的是另一个问题——<strong>「屏幕上现在画着 哪些点要素」</strong>（对标 MapLibre <code>map.querySourceFeatures(sourceId, {sourceLayer})</code>）。 数据直接来自已解码的 MVT 瓦片缓存，业务层不用自己解 PBF、不用维护第二份数据。</p>
+<pre><code>MvtVectorLayer(
+  source: airwaySource,
+  style: airwayStyle,
+  sourceLayer: &#x27;airwayRoutes&#x27;,          // 要查询的 MVT source-layer 名
+  onFeaturesChanged: (hits) {           // List&lt;MvtFeatureHit&gt;
+    featureNotifier.value = hits;       // 喂给业务层（ValueNotifier / setState）
+  },
+)</code></pre>
+<p><strong><code>MvtFeatureHit</code></strong>（公开数据类，<code>package:geo_map/geo_map.dart</code> 导出）：</p>
+<ul>
+<li><code>LatLng position</code> — 要素位置。由瓦片坐标反投影（<code>mvtTilePointToLatLng</code>），</li>
+</ul>
+<p>与渲染走<strong>同一套公式</strong>，自绘 marker 与图层图标天然对齐；</p>
+<ul>
+<li><code>Map&lt;String, Object?&gt; properties</code> — 原始 MVT 属性表；</li>
+<li><code>string(key)</code> / <code>number(key)</code> — 便捷取法，判型失败返回 <code>null</code>。</li>
+</ul>
+<p><strong>推送语义</strong>：</p>
+<ul>
+<li>时机 = 每帧 build 后（postFrame，不碰 build 状态）；</li>
+<li>相机变化（平移/缩放/旋转）<strong>或</strong>解码缓存变化（新瓦片到、旧瓦片淘汰）才推——</li>
+</ul>
+<p>首屏相机不动、瓦片陆续到也能补全；两条件都不变的帧不推；</p>
+<ul>
+<li>内容 = <strong>视口内已解码</strong>的点要素（<code>MvtGeomType.point</code>，线/面不推），</li>
+</ul>
+<p>跨瓦片按 ~11m（<code>1e-4</code> 度量化）去重。成本与视口大小成正比，与源总数据量无关。</p>
+<p><strong>前置条件</strong>：样式里必须有 symbol 层（解码时才会保留原始要素 <code>_DecodedTile.tile</code>）。纯 fill/line 的样式查询恒返回空——这是内存换能力的 设计（§3.1 <code>keepTile</code>），有符号层的业务样式天然满足。</p>
+<p><strong>典型用法（CustomPainter 批量自绘 marker）</strong>：</p>
+<pre><code>// 引擎层：查询（本例 251MB MBTiles 航路数据，airwayRoutes 层 z7 一屏 ~20-40 块）
+MvtVectorLayer(
+  source: source,
+  style: airwayStyle,
+  sourceLayer: &#x27;airwayRoutes&#x27;,
+  onFeaturesChanged: (hits) =&gt; featureHits.value = hits,
+);
+
+// 业务层：watch notifier + MapCamera，一次 paint 批量画
+class MarkerLayer extends StatefulWidget { ... }
+
+class _MarkerLayerState extends State&lt;MarkerLayer&gt; {
+  @override
+  Widget build(BuildContext context) {
+    final camera = MapCamera.of(context);
+    final hits = featureHits.value;
+    if (camera.zoom &lt; 7 || hits.isEmpty) return const SizedBox.shrink(); // 阈值
+    return CustomPaint(painter: _Painter(camera: camera, hits: hits));
+  }
+}</code></pre>
+<p>业务侧自行控制展示粒度（zoom 阈值、属性过滤、按行抽稀），引擎不做任何裁剪。</p>
+<p><strong>与 <code>GeoFeatureRegistry</code> 的分工</strong>：</p>
+<table>
+<thead><tr><th></th><th><code>GeoFeatureRegistry</code>（§5）</th><th><code>onFeaturesChanged</code>（§5.8）</th></tr></thead>
+<tbody>
+<tr><td>数据源</td><td>宿主注册的 GeoJSON 快照</td><td>MVT 瓦片已解码缓存</td></tr>
+<tr><td>回答</td><td>点中了什么（事件触发）</td><td>屏幕上有什么（逐帧推送）</td></tr>
+<tr><td>用途</td><td>点击/弹窗仲裁</td><td>自绘 marker / 信息卡 / 统计</td></tr>
+</tbody>
+</table>
 <h2 id="sec6">6. 使用场景</h2>
 <p>下面给出 10 个典型场景，每个都附带可直接使用的 Dart 示例。</p>
 <h3 id="a-离线底图mbtiles">A. 离线底图（MBTiles）</h3>
@@ -519,6 +660,7 @@ GlobeVectorLayer(
   opacity: 0.6,
   subdivisions: 32, // 球面细分，越大越贴合曲面
 );</code></pre>
+<div class="callout"><strong>投影与采样说明</strong>：<code>GlobeImageLayer.mercatorSampling</code> 与 style <code>raster</code> 图层的 <code>paint['mercator-sampling']</code> 都必须按图像自身的投影设置。 - Web Mercator 图像（例如 WAFS 全球 PNG）：设为 <code>true</code>，UV 的 v 按 Mercator 采样。 - 等经纬度 / Plate-Carrée 图像（例如雷达拼图、QREF）：保持 <code>false</code>，UV 的 v 按线性纬度采样。  2D 平面下，Mercator 图像走 <code>drawImageRect</code> 仿射快路径；非 Mercator 图像走 <strong>平面投影网格</strong>（逐顶点 <code>camera.project</code> + 视口/区域裁剪），不会再落入球面投影。 3D 球面下两种图像都走球面细分网格。</div>
 <h3 id="g-mvt-矢量瓦片">G. MVT 矢量瓦片</h3>
 <pre><code>MvtVectorLayer(
   source: HttpTileSource(urlTemplate: &#x27;https://tiles.example.com/{z}/{x}/{y}.pbf&#x27;),
@@ -866,6 +1008,71 @@ if (layout.visible) { /* Positioned(left: layout.left, top: layout.top) */ }</co
 <p>（点击点即 <code>popup.geoPopup.anchor</code>）。</p>
 <ol>
 <li><strong><code>show</code> 幂等</strong>：锚点相等不重复 <code>notifyListeners()</code>。</li>
+</ol>
+<h2 id="sec11">11. 地理范围掩膜 / 区域过滤</h2>
+<p>运行时按地理范围筛选矢量要素、裁剪栅格图像。区域状态由 <code>RegionController</code> 持有，渲染层通过 <code>regionNotifier</code> 主动订阅（<code>CustomPainter.repaint</code>），不做反向 widget 写入。</p>
+<pre><code>final regions = RegionController();
+
+// 轻量区域：直接发布
+regions.setRegion(
+  &#x27;route&#x27;,
+  input: RegionInput(
+    bounds: const GeoBounds(south: 18, west: 104, north: 42, east: 128),
+    rings: [routeRing],
+  ),
+);
+
+// 重区域（顶点很多）：compute isolate 预处理；过期结果自动丢弃
+await regions.setRegionAsync(&#x27;route&#x27;, input: heavyRingInput);
+
+// 查询与绘制使用同一 sourceId → regionKey 绑定
+regions.bindSource(&#x27;weather&#x27;, &#x27;route&#x27;);
+
+// 渲染层接入（StyleVectorLayer / MvtVectorLayer / GlobeImageLayer 均支持）
+StyleVectorLayer(
+  controller: style,
+  features: const [],
+  registry: registry,
+  regionNotifier: regions[&#x27;route&#x27;],
+  regionPolicy: RegionPolicy.standard, // 可换 boundsOnly / filterOnly / clipOnly / strict
+);</code></pre>
+<h3 id="111-核心-api">11.1 核心 API</h3>
+<table>
+<thead><tr><th>API</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>RegionController</code></td><td>每地图实例一个；内部 <code>key → ValueNotifier&lt;RegionSnapshot&gt;</code>，每 key 独立 <code>revision</code></td></tr>
+<tr><td><code>RegionInput(bounds, rings)</code></td><td>输入：bbox + 可选 GeoJSON 风格 rings；<code>rings</code> 为空时只做 bbox 判定</td></tr>
+<tr><td><code>RegionSnapshot</code></td><td>不可变快照：<code>enabled</code>、<code>bounds</code>、<code>rings</code>、<code>revision</code>；提供 <code>containsPoint</code> / <code>intersectsBounds</code> / <code>intersectsGeometry</code></td></tr>
+<tr><td><code>setRegion</code> / <code>setRegionAsync</code></td><td>同步 / isolate 异步发布；相同输入不重复通知</td></tr>
+<tr><td><code>setEnabled(key, bool)</code></td><td>开关某个区域；关闭后该区域绑定的图层恢复显示全部</td></tr>
+<tr><td><code>bindSource(sourceId, regionKey)</code></td><td>让 <code>GeoFeatureRegistry</code> / <code>MapHandle.queryRenderedFeatures</code> 与绘制使用同一过滤</td></tr>
+<tr><td><code>RegionScope</code> / <code>RegionSelector</code></td><td>只给业务 UI（图例/状态条）读取快照；不用于绘制层</td></tr>
+<tr><td><code>RegionClipCache</code></td><td>将区域 rings 投影为屏幕 <code>Path</code>，Flat 处理世界副本、Globe 复用 <code>clipRingToHorizon</code>；按 <code>owner</code> 共享缓存</td></tr>
+<tr><td><code>RegionPolicy</code></td><td>每层语义：<code>featureTest</code>（none/bounds/contains）、<code>clipGeometry</code>、<code>filterSymbols</code>、<code>clipSymbols</code>、<code>tileRoi</code>；内置 <code>standard</code> / <code>boundsOnly</code> / <code>filterOnly</code> / <code>clipOnly</code> / <code>strict</code></td></tr>
+<tr><td><code>MapHandle(regions: ...)</code></td><td>可选传入；<code>queryRenderedFeatures</code> 自动按绑定过滤</td></tr>
+</tbody>
+</table>
+<h3 id="112-各层策略">11.2 各层策略</h3>
+<ul>
+<li><strong>GeoJSON / <code>StyleVectorLayer</code></strong>：bbox 粗筛 + 点精确 <code>pointInPolygon</code>；线/面按 bbox 保守保留（避免把穿越走廊的天气区误删）。要素多时改用 <code>GeoJsonLayer(preset: GeoJsonRenderPreset.fastLoad, regionNotifier: ...)</code>：解析放 <code>compute</code>，虚拟瓦片索引在 isolate 建，每帧只画可见瓦片。</li>
+<li><strong><code>MvtVectorLayer</code></strong>：三层过滤——① 可视瓦片按区域 bbox 取 ROI；② 要素按 bbox 跳过（面/线）或按锚点精确 <code>containsPoint</code>（符号）；③ fill/line 绘制再套 <code>regionClip</code>，保证跨边界的几何不会画出掩膜外像素；符号不做像素裁切。</li>
+<li><strong>Raster / <code>StyleVectorLayer(type:'raster')</code> / <code>GlobeImageLayer</code></strong>：先与区域 bbox 相交，再用 <code>RegionClipCache</code> 的 <code>regionClip</code> 裁剪。</li>
+<li><strong>符号层</strong>：按区域过滤要素，不做像素级切边，避免出现半个标签。</li>
+<li><strong>底图 <code>TileLayer</code></strong>：默认不接区域过滤；需要时显式接入。</li>
+</ul>
+<h3 id="113-投影约束">11.3 投影约束</h3>
+<ul>
+<li><strong>Flat</strong>：Mercator 栅格走 <code>drawImageRect</code> 快路径；等经纬度栅格（<code>mercator-sampling: false</code>）走平面投影网格，区域 clip 为平面 <code>Path</code>。</li>
+<li><strong>Globe</strong>：区域 rings 经大圆加密 + <code>clipRingToHorizon</code> 投影，再与地球圆盘 clip 相交；不使用平面屏幕路径。</li>
+<li><strong>跨 ±180°</strong>：区域 bbox / ring 支持日界线；Flat 栅格的非 Mercator 网格当前仍只画单个世界副本，跨日界线铺开属后续项。</li>
+</ul>
+<h3 id="114-约束与踩坑">11.4 约束与踩坑</h3>
+<ol>
+<li><code>regionNotifier</code> 用于绘制层；<code>RegionScope</code> 只包少量 UI，避免整棵子树 rebuild。</li>
+<li>多区域使用不同 <code>regionKey</code>；一个 layer 只监听一个 key。</li>
+<li>关闭掩膜用 <code>setEnabled(key, false)</code>，不要把区域改成空 polygon（空 polygon 表示“区域内无可见内容”）。</li>
+<li>查询一致性靠 <code>bindSource</code>；只接 painter 不绑查询会出现“看不见但点得到”。</li>
+<li>Globe 像素级裁剪不是 Stencil / mask texture，极端跨地平线场景需视觉回归测试。</li>
 </ol>
 <p><em>文档基于 <code>geo_map</code> / <code>geo_map_core</code> 源码整理，API 以实际包导出为准。</em></p>
 <p><em>同名 HTML 版由 <code>docs/build_api_html.py</code> 从本文件生成 —— 修改本文件后，执行 <code>python docs/build_api_html.py</code> 重新生成即可（样式在 <code>docs/api_style.css</code>）。</em></p>
